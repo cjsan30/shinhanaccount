@@ -18,12 +18,17 @@ export function UndecidedPanel({ entries, allEntries = entries, items, onResolve
   const [amountError, setAmountError] = useState<string | null>(null);
   const amountInput = useRef<HTMLInputElement>(null);
   const errorTimer = useRef<number | undefined>(undefined);
+  const editingId = editing?.id;
   useEffect(() => {
-    if (!editing) return;
-    const leave = () => amountInput.current?.blur();
+    if (!editingId) return;
+    // The keypad covers the lower screen, so bring the input up once it has opened.
+    // Scrolls in the first moment come from that and from the keypad, not the person.
+    const armedAt = Date.now() + 700;
+    const reveal = window.setTimeout(() => amountInput.current?.scrollIntoView?.({ block: 'center' }), 300);
+    const leave = () => { if (Date.now() >= armedAt) amountInput.current?.blur(); };
     document.addEventListener('scroll', leave, true);
-    return () => document.removeEventListener('scroll', leave, true);
-  }, [editing]);
+    return () => { window.clearTimeout(reveal); document.removeEventListener('scroll', leave, true); };
+  }, [editingId]);
   useEffect(() => () => window.clearTimeout(errorTimer.current), []);
   /** False when the typed amount was rejected; the saved amount stays. */
   const commitAmount = (entry: LedgerEntry): boolean => {

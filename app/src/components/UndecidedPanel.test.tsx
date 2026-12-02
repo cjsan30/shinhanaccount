@@ -158,11 +158,17 @@ describe('subsidy amount controls', () => {
     const amount = vi.fn();
     render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} onSupportAmountChange={amount} />);
     const open = () => { fireEvent.click(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })); return screen.getByLabelText('지원금 일부 결제 지원금 반영 금액'); };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T10:00:00+09:00'));
     let input = open();
     input.focus();
     fireEvent.change(input, { target: { value: '20000' } });
+    fireEvent.scroll(document); // the keypad opening scrolls the page; that is not the person leaving
+    expect(amount).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date('2026-12-03T10:00:01+09:00'));
     fireEvent.scroll(document);
     expect(amount).toHaveBeenLastCalledWith('portion', 20000);
+    vi.useRealTimers();
     input = open();
     input.focus();
     fireEvent.change(input, { target: { value: '25000' } });
