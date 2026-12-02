@@ -44,4 +44,17 @@ describe('swipe delete row', () => {
     swipe(row, -30);
     expect(container.querySelector('.swipe-row.is-open')).toBeNull();
   });
+
+  it('closes when the list scrolls or something else is touched', () => {
+    const { container } = render(<><Row onDelete={vi.fn()} onTap={vi.fn()} /><button type="button">다른 곳</button></>);
+    const row = screen.getByRole('button', { name: 'GS25 5,000원' });
+    swipe(row, -120);
+    fireEvent.scroll(document);
+    expect(container.querySelector('.swipe-row.is-open')).toBeNull();
+    swipe(row, -120);
+    fireEvent.touchStart(screen.getByRole('button', { name: 'GS25 삭제' }));
+    expect(container.querySelector('.swipe-row.is-open')).not.toBeNull();
+    fireEvent.touchStart(screen.getByRole('button', { name: '다른 곳' }));
+    expect(container.querySelector('.swipe-row.is-open')).toBeNull();
+  });
 });

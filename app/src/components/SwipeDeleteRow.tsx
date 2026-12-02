@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 type Props = { label: string; open: boolean; onOpenChange: (open: boolean) => void; onDelete: () => void; radius?: number; children: ReactNode };
 
@@ -8,6 +8,8 @@ const OPEN_THRESHOLD = 44;
 /**
  * Decision 2026-12-03: pushing a payment row to the left shows a [삭제] button behind it.
  * A vertical scroll never opens it, and a tap on an open row only closes it.
+ * An open row closes again when the list scrolls or anything outside it is touched;
+ * it never closes on a timer, so the button cannot vanish under a finger.
  */
 export function SwipeDeleteRow({ label, open, onOpenChange, onDelete, radius = 14, children }: Props) {
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -16,7 +18,23 @@ export function SwipeDeleteRow({ label, open, onOpenChange, onDelete, radius = 1
   const swipedAt = useRef(0);
   const [drag, setDrag] = useState<number | null>(null);
   const offset = drag ?? (open ? -ACTION_WIDTH : 0);
-  return <div className={`swipe-row${open ? ' is-open' : ''}`} style={{ borderRadius: radius }}>
+  const rowRef = useRef<HTMLDivElement>(null);
+  const close = useRef(onOpenChange);
+  close.current = onOpenChange;
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: Event) => { if (!rowRef.current?.contains(event.target as Node)) close.current(false); };
+    const scrolled = () => close.current(false);
+    document.addEventListener('touchstart', outside, true);
+    document.addEventListener('mousedown', outside, true);
+    document.addEventListener('scroll', scrolled, true);
+    return () => {
+      document.removeEventListener('touchstart', outside, true);
+      document.removeEventListener('mousedown', outside, true);
+      document.removeEventListener('scroll', scrolled, true);
+    };
+  }, [open]);
+  return <div ref={rowRef} className={`swipe-row${open ? ' is-open' : ''}`} style={{ borderRadius: radius }}>
     <button type="button" className="swipe-row__delete" style={{ borderRadius: radius }} aria-label={`${label} 삭제`} tabIndex={open ? 0 : -1} onClick={onDelete}>삭제</button>
     <div
       className={`swipe-row__content${drag === null ? '' : ' is-dragging'}`}
