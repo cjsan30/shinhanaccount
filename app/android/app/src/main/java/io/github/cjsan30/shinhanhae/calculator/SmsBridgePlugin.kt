@@ -420,38 +420,89 @@ private fun acknowledgeQueue(prefs: android.content.SharedPreferences, key: Stri
     prefs.edit().putString(key, remaining.toString()).apply()
 }
 
+// Decision 2026-12-03: every payment and pay top-up gets its own notice so a
+// later one never overwrites an earlier one; the shade bundles them under the app.
+internal const val PAYMENT_NOTIFICATION_GROUP = "payments"
+private const val PAYMENT_SUMMARY_NOTIFICATION_ID = 2000
+
+/** A stable notice id per queued item, clear of the fixed ids 2000-2999 and the verify tool. */
+internal fun paymentNotificationId(sourceId: String) = 100_000 + (sourceId.hashCode() and 0x7fffffff) % 800_000
+
+internal fun approvalNotificationTitle(approval: Approval) = "${approval.merchant} ${"%,d".format(approval.amount)}원 승인"
+
+private fun ensurePaymentChannel(context: Context): String {
+    val channelId = "sms_approvals"
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        NotificationManagerCompat.from(context).createNotificationChannel(NotificationChannel(channelId, "승인 결제", NotificationManager.IMPORTANCE_HIGH))
+    }
+    return channelId
+}
+
+private fun canPostNotifications(context: Context) =
+    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+private fun openAppIntent(context: Context, requestCode: Int): PendingIntent? {
+    val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    } ?: return null
+    return PendingIntent.getActivity(context, requestCode, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+}
+
+/** Keeps the group summary in step with the payment notices still showing. */
+internal fun refreshPaymentGroupSummary(context: Context) {
+    try {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val count = manager.activeNotifications.count { it.notification.group == PAYMENT_NOTIFICATION_GROUP && it.id != PAYMENT_SUMMARY_NOTIFICATION_ID }
+        if (count == 0 || !canPostNotifications(context)) { manager.cancel(PAYMENT_SUMMARY_NOTIFICATION_ID); return }
+        val summary = NotificationCompat.Builder(context, ensurePaymentChannel(context))
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("새 결제 ${count}건")
+            .setGroup(PAYMENT_NOTIFICATION_GROUP)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setAutoCancel(true)
+            .also { builder -> openAppIntent(context, PAYMENT_SUMMARY_NOTIFICATION_ID)?.let(builder::setContentIntent) }
+        NotificationManagerCompat.from(context).notify(PAYMENT_SUMMARY_NOTIFICATION_ID, summary.build())
+    } catch (error: Exception) {
+        Log.e(SMS_LOG_TAG, "Failed to refresh payment notification summary", error)
+    }
+}
+
+/** Removes the notices of items the app has saved. */
+internal fun cancelPaymentNotifications(context: Context, sourceIds: List<String>) {
+    if (sourceIds.isEmpty()) return
+    val manager = NotificationManagerCompat.from(context)
+    sourceIds.forEach { manager.cancel(paymentNotificationId(it)) }
+    refreshPaymentGroupSummary(context)
+}
+
 internal fun postApprovalQueuedNotification(
     context: Context,
     prefs: android.content.SharedPreferences,
     eventId: String,
+    approval: Approval,
+    sourceId: String,
     budgetAlert: String?,
 ) {
     try {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        if (!canPostNotifications(context)) {
             recordSmsDiagnostic(prefs, eventId, SmsDiagnosticStage.NOTIFICATION_FAILED, status = "skipped", errorType = "NotificationPermissionDenied")
             return
         }
-        val channelId = "sms_approvals"
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(channelId, "승인 결제", NotificationManager.IMPORTANCE_HIGH)
-            NotificationManagerCompat.from(context).createNotificationChannel(channel)
-        }
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        val contentIntent = launchIntent?.let {
-            PendingIntent.getActivity(context, 2001, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-        val notification = NotificationCompat.Builder(context, channelId)
+        val notificationId = paymentNotificationId(sourceId)
+        val notification = NotificationCompat.Builder(context, ensurePaymentChannel(context))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(if (budgetAlert == null) "새 승인 결제" else "지원금 사용 경고")
-            .setContentText(budgetAlert ?: "승인 결제가 수신되었습니다. 앱을 열면 자동 반영됩니다.")
+            .setContentTitle(if (budgetAlert == null) approvalNotificationTitle(approval) else "지원금 사용 경고")
+            .setContentText(budgetAlert ?: "앱을 열면 자동 반영됩니다.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .also { builder -> contentIntent?.let(builder::setContentIntent) }
+            .setGroup(PAYMENT_NOTIFICATION_GROUP)
+            .also { builder -> openAppIntent(context, notificationId)?.let(builder::setContentIntent) }
         val state = try { JSONObject(prefs.getString(BUDGET_STATE_KEY, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
         val quickCategories = state.optJSONArray("quickCategories") ?: org.json.JSONArray()
+        // Request codes are per notice: shared codes would let a later notice's
+        // extras replace an earlier notice's action.
         for (index in 0 until minOf(2, quickCategories.length())) {
             val item = quickCategories.optJSONObject(index) ?: continue
             val category = item.optString("category")
@@ -459,17 +510,20 @@ internal fun postApprovalQueuedNotification(
             if (category.isBlank() || label.isBlank()) continue
             val actionIntent = Intent(context, ApprovalClassificationReceiver::class.java)
                 .setAction(ApprovalClassificationReceiver.ACTION_CLASSIFY)
-                .putExtra(ApprovalClassificationReceiver.EXTRA_APPROVAL_ID, eventId)
+                .putExtra(ApprovalClassificationReceiver.EXTRA_APPROVAL_ID, sourceId)
                 .putExtra(ApprovalClassificationReceiver.EXTRA_CATEGORY, category)
-            val actionPendingIntent = PendingIntent.getBroadcast(context, 2100 + index, actionIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                .putExtra(ApprovalClassificationReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            val actionPendingIntent = PendingIntent.getBroadcast(context, notificationId * 4 + index, actionIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             notification.addAction(0, "${label}로 분류", actionPendingIntent)
         }
         val undecidedIntent = Intent(context, ApprovalClassificationReceiver::class.java)
             .setAction(ApprovalClassificationReceiver.ACTION_UNDECIDED)
-            .putExtra(ApprovalClassificationReceiver.EXTRA_APPROVAL_ID, eventId)
-        val undecidedPendingIntent = PendingIntent.getBroadcast(context, 2103, undecidedIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            .putExtra(ApprovalClassificationReceiver.EXTRA_APPROVAL_ID, sourceId)
+            .putExtra(ApprovalClassificationReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+        val undecidedPendingIntent = PendingIntent.getBroadcast(context, notificationId * 4 + 3, undecidedIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         notification.addAction(0, "나중에 분류", undecidedPendingIntent)
-        NotificationManagerCompat.from(context).notify(2001, notification.build())
+        NotificationManagerCompat.from(context).notify(notificationId, notification.build())
+        refreshPaymentGroupSummary(context)
         recordSmsDiagnostic(prefs, eventId, SmsDiagnosticStage.NOTIFICATION_POSTED, status = "success")
     } catch (error: Exception) {
         recordSmsDiagnostic(prefs, eventId, SmsDiagnosticStage.NOTIFICATION_FAILED, status = "error", errorType = error.javaClass.simpleName)
@@ -488,9 +542,10 @@ internal fun postReviewNotification(context: Context, prefs: android.content.Sha
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply { addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP) }
         val contentIntent = launchIntent?.let { PendingIntent.getActivity(context, notificationId, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
         val notification = NotificationCompat.Builder(context, channelId).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(title).setContentText(text).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true)
+            .setContentTitle(title).setContentText(text).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setGroup(PAYMENT_NOTIFICATION_GROUP)
             .also { builder -> contentIntent?.let(builder::setContentIntent) }
         NotificationManagerCompat.from(context).notify(notificationId, notification.build())
+        refreshPaymentGroupSummary(context)
         recordSmsDiagnostic(prefs, eventId, SmsDiagnosticStage.NOTIFICATION_POSTED, status = "success")
     } catch (error: Exception) {
         recordSmsDiagnostic(prefs, eventId, SmsDiagnosticStage.NOTIFICATION_FAILED, status = "error", errorType = error.javaClass.simpleName)
@@ -722,13 +777,17 @@ class SmsBridgePlugin : Plugin() {
 
     @com.getcapacitor.PluginMethod
     fun acknowledgePendingWithdrawals(call: PluginCall) {
-        acknowledgeQueue(prefs, WITHDRAWAL_QUEUE_KEY, call.getArray("ids") ?: JSArray())
+        val ids = call.getArray("ids") ?: JSArray()
+        acknowledgeQueue(prefs, WITHDRAWAL_QUEUE_KEY, ids)
+        cancelPaymentNotifications(context, (0 until ids.length()).mapNotNull { ids.optString(it, null) })
         call.resolve()
     }
 
     @com.getcapacitor.PluginMethod
     fun acknowledgePendingApprovals(call: PluginCall) {
-        acknowledgeQueue(prefs, QUEUE_KEY, call.getArray("ids") ?: JSArray())
+        val ids = call.getArray("ids") ?: JSArray()
+        acknowledgeQueue(prefs, QUEUE_KEY, ids)
+        cancelPaymentNotifications(context, (0 until ids.length()).mapNotNull { ids.optString(it, null) })
         call.resolve()
     }
 
