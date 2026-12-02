@@ -76,4 +76,16 @@ describe('pay top-up and bank statement rows', () => {
     expect(reconcileImportedEntries(joined.entries, topUpEntries([withdrawal()])).entries).toHaveLength(1);
     expect(reconcileImportedEntries(joined.entries, topUpEntries([withdrawal({ id: 'notification-def', occurredAt: '2026-11-25T19:46:20+09:00' })])).entries).toHaveLength(2);
   });
+
+  it('tells close top-ups apart by the time the notice arrived', () => {
+    // Statement rows 01:38:29 and 01:39:51 are both within a minute of the notice text "01:39".
+    const notice = withdrawal({ occurredAt: '2026-12-03T01:39:00+09:00', notificationPostedAt: Date.parse('2026-12-03T01:39:54+09:00') });
+    const result = importBankTransactions(withTopUps(notice), [
+      statementRow({ transactionId: 'row-a', occurredAt: '2026-12-03T01:38:29+09:00' }),
+      statementRow({ transactionId: 'row-b', occurredAt: '2026-12-03T01:39:51+09:00' }),
+    ], '1234');
+    expect(result.ledger.entries).toHaveLength(2);
+    const joined = result.ledger.entries.find((entry) => entry.id === 'topup-notification-abc');
+    expect(joined?.importOrigins?.map((origin) => origin.occurredAt)).toContain('2026-12-03T01:39:51+09:00');
+  });
 });

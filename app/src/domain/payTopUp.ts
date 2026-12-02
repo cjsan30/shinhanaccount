@@ -52,8 +52,8 @@ export function topUpEntries(withdrawals: AccountWithdrawal[]): LedgerEntry[] {
 /** A pay top-up entry made from a withdrawal notice. */
 export const isTopUpEntry = (entry: LedgerEntry) => entry.id.startsWith('topup-');
 
-// Decision 2026-11-26: the notice shows minutes only and pays can be topped up
-// several times a day, so a statement row joins a top-up only within one minute.
+// Decision 2026-11-26: pays can be topped up several times a day, so a statement
+// row joins a top-up only within one minute.
 const TOP_UP_MATCH_MS = 60_000;
 
 /**
@@ -64,7 +64,10 @@ export function isSameTopUp(topUp: LedgerEntry, row: LedgerEntry) {
   if (!isTopUpEntry(topUp) || isTopUpEntry(row) || topUp.status === 'cancelled' || row.status === 'cancelled') return false;
   if (topUp.amount !== row.amount) return false;
   if (topUp.cardLast4 && row.cardLast4 && topUp.cardLast4 !== row.cardLast4) return false;
-  const delta = Math.abs(Date.parse(topUp.occurredAt) - Date.parse(row.occurredAt));
+  // The notice text shows minutes only; the time it arrived keeps seconds, so two
+  // top-ups a minute apart are still told apart (device check 2026-12-03).
+  const noticeTime = Number.isFinite(topUp.notificationPostedAt) ? topUp.notificationPostedAt! : Date.parse(topUp.occurredAt);
+  const delta = Math.abs(noticeTime - Date.parse(row.occurredAt));
   if (!Number.isFinite(delta) || delta > TOP_UP_MATCH_MS) return false;
   return payTopUpMerchant(`${row.merchant} ${row.bankSummary ?? ''}`) === topUp.merchant;
 }
