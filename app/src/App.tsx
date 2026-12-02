@@ -7,7 +7,7 @@ import { BottomSheet } from './components/BottomSheet';
 import { Toast } from './components/Toast';
 import { previousPanel, type Panel } from './domain/navigation';
 import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodRange, type BudgetKey } from './domain/budget';
-import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
+import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
 import { useApprovalSync } from './features/payments/useApprovalSync';
@@ -717,6 +717,27 @@ function App() {
     try { setLedger(updateLedgerEntry(ledger, editTarget.id, { merchant, amount, occurredAt, bucket, category, memo })); setPanel('recent'); show('결제 내역을 수정했습니다.'); }
     catch { show('결제일시, 상호명, 금액을 확인해 주세요.'); }
   };
+  // Decision 2026-12-03: a swipe delete removes the payment at once and offers undo for a few seconds.
+  const [deletedForUndo, setDeletedForUndo] = useState<RemovedLedgerEntry | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+  const deleteFromList = (entry: LedgerEntry) => {
+    const result = removeLedgerEntryForUndo(ledgerRef.current, entry.id);
+    if (!result.removed) return;
+    ledgerRef.current = result.ledger;
+    setLedger(result.ledger);
+    setDeletedForUndo(result.removed);
+    window.clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => setDeletedForUndo(null), 5000);
+  };
+  const undoDelete = () => {
+    if (!deletedForUndo) return;
+    window.clearTimeout(undoTimer.current);
+    const restored = restoreLedgerEntry(ledgerRef.current, deletedForUndo);
+    ledgerRef.current = restored;
+    setLedger(restored);
+    setDeletedForUndo(null);
+    show('결제 내역을 되돌렸습니다.');
+  };
   const confirmDelete = () => { if (!deleteTarget) return; setLedger(removeLedgerEntry(ledger, deleteTarget.id)); setDetailTargetId(null); setPanel('recent'); show('결제 내역을 삭제했습니다.'); };
   const confirmCancellation = () => {
     if (!cancellationTarget) return;
@@ -769,8 +790,8 @@ function App() {
   let content: ReactNode;
   if (panel === 'resident') content = <Table rows={rowsFor('resident')} />;
   else if (panel === 'study') content = <Table rows={rowsFor('studySpace')} />;
-  else if (panel === 'undecided') content = <><ImportMergeSummary summary={latestImportSummary} entries={ledger.entries} onUndo={undoImportLedger ? undoLatestImport : undefined} /><p className="undecided-summary">분류 필요 {undecidedCount}건 · 분류 전에는 예산과 경고에 반영되지 않습니다.</p><UndecidedPanel entries={currentUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} />{previousUndecided.length > 0 && <details className="previous-undecided"><summary>이전 기간 분류 필요 {previousUndecided.length}건</summary><UndecidedPanel entries={previousUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} /></details>}</>;
-  else if (panel === 'recent') content = <PaymentHistory view={historyView} onViewChange={setHistoryView} entries={recent} categoryNames={{ ...categoryNames, ...Object.fromEntries((policy.customItems ?? []).map((item) => [`custom:${item.id}`, item.label])) }} filterOptions={allPolicyItems.map((item) => ({ key: item.ledgerCategories[0], label: item.label }))} isEntryInActivePeriod={(entry) => isInPeriodScope(entry, periodScope)} displayMerchant={(entry) => getMerchantAlias(entry.merchant, merchantRules) || entry.merchant} isSuspectedDuplicate={(entry) => findSuspectedDuplicates(ledger, entry, entry.id).length > 0} onOpen={beginDetail} />;
+  else if (panel === 'undecided') content = <><ImportMergeSummary summary={latestImportSummary} entries={ledger.entries} onUndo={undoImportLedger ? undoLatestImport : undefined} /><p className="undecided-summary">분류 필요 {undecidedCount}건 · 분류 전에는 예산과 경고에 반영되지 않습니다.</p><UndecidedPanel onDelete={deleteFromList} entries={currentUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} />{previousUndecided.length > 0 && <details className="previous-undecided"><summary>이전 기간 분류 필요 {previousUndecided.length}건</summary><UndecidedPanel entries={previousUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} /></details>}</>;
+  else if (panel === 'recent') content = <PaymentHistory onDelete={deleteFromList} view={historyView} onViewChange={setHistoryView} entries={recent} categoryNames={{ ...categoryNames, ...Object.fromEntries((policy.customItems ?? []).map((item) => [`custom:${item.id}`, item.label])) }} filterOptions={allPolicyItems.map((item) => ({ key: item.ledgerCategories[0], label: item.label }))} isEntryInActivePeriod={(entry) => isInPeriodScope(entry, periodScope)} displayMerchant={(entry) => getMerchantAlias(entry.merchant, merchantRules) || entry.merchant} isSuspectedDuplicate={(entry) => findSuspectedDuplicates(ledger, entry, entry.id).length > 0} onOpen={beginDetail} />;
   else if (panel === 'detail') content = <PaymentDetail entry={detailTarget} merchantAlias={detailTarget ? getMerchantAlias(detailTarget.merchant, merchantRules) : undefined} categoryNames={categoryNames} inActivePeriod={detailTarget ? isInPeriodScope(detailTarget, periodScope) : true} hasSuspectedDuplicate={detailTarget ? findSuspectedDuplicates(ledger, detailTarget, detailTarget.id).length > 0 : false} onEdit={beginEdit} onMarkUndecided={(entry) => { setLedger(markAsUndecided(ledger, entry.id)); setDetailTargetId(null); setPanel('undecided'); show('분류 필요로 되돌렸습니다. 분류 전에는 예산과 경고에 반영되지 않습니다.'); }} onIncludeBeforeDeposit={(entry) => { const next = includeBeforeDepositPayment(ledger, entry.id); ledgerRef.current = next; setLedger(next); show(next.entries.find((item) => item.id === entry.id)?.status === 'classified' ? '이 결제를 예산에 포함했습니다.' : '분류 필요로 옮겼습니다. 분류하면 예산에 반영됩니다.'); }} onCancel={(entry) => { setCancellationTarget(entry); setCancellationAmount(String(getRemainingPaymentAmount(entry))); setPanel('cancel'); }} onDelete={(entry) => { setDeleteTarget(entry); setPanel('delete'); }} />;
   else if (panel === 'edit') content = <PaymentEdit entry={editTarget} onSave={saveEditedEntry} />;
   else if (panel === 'delete') content = <PaymentDelete entry={deleteTarget} onConfirm={confirmDelete} />;
@@ -845,7 +866,7 @@ function App() {
     {panel && <BottomSheet initialScrollTop={panel === 'recent' ? historyScroll.current : 0} onScrollPosition={panel === 'recent' ? (top) => { historyScroll.current = top; } : undefined} title={title} titleAction={panel === 'evidence' ? <button className="evidence-help-trigger" type="button" onClick={() => setPdfHelpRequest((value) => value + 1)}>도움말</button> : undefined} onClose={close} onBack={previousPanel(panel) ? () => setPanel(previousPanel(panel)) : undefined}><Suspense fallback={<LoadingPanel />}>{content}</Suspense></BottomSheet>}
     {appGuideOpen && <SpotlightGuide title="앱 사용 도움말" steps={APP_GUIDE_STEPS} onClose={() => setAppGuideOpen(false)} />}
     {informationNoticeOpen && <AppInformationNotice onConfirm={() => { void confirmInformation(); }} error={informationError} saving={informationSaving} />}
-    <Toast message={toast} />
+    {deletedForUndo ? <Toast message="결제 내역을 삭제했습니다." action={{ label: '되돌리기', onClick: undoDelete }} /> : <Toast message={toast} />}
   </main>;
 }
 export default App;

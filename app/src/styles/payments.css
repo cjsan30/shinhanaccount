@@ -1340,3 +1340,37 @@
 .payment-row > svg {
   grid-row: 1;
 }
+
+/* Swipe a payment row left to show [삭제] behind it (decision 2026-12-03). */
+.swipe-row {
+  position: relative;
+  overflow: hidden;
+}
+
+.swipe-row__delete {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 120px;
+  padding-left: 32px;
+  border: 0;
+  background: #c94a4a;
+  color: #fff;
+  font-weight: 700;
+}
+
+.swipe-row__content {
+  position: relative;
+  z-index: 1;
+  transition: transform 0.18s ease-out;
+  touch-action: pan-y;
+}
+
+.swipe-row__content.is-dragging {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-row__content {
+    transition: none;
+  }
+}

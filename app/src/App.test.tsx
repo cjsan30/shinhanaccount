@@ -133,12 +133,12 @@ describe('app entry flows', () => {
     expect(app.container.querySelector('.summary')).toHaveTextContent('30,000원 사용');
     await waitFor(() => expect(smsBridge.syncBudgetState).toHaveBeenLastCalledWith(expect.objectContaining({ categorySpent: expect.objectContaining({ food: 30000 }) })));
     fireEvent.click(screen.getByRole('button', { name: '결제 내역 확인' }));
-    fireEvent.click(screen.getByRole('button', { name: /일부 지원금 결제/ }));
+    fireEvent.click(screen.getByRole('button', { name: /일부 지원금 결제(?! 삭제)/ }));
     expect(screen.getByText('지원금 반영 30,000원')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '취소 확인' }));
     fireEvent.change(screen.getByLabelText('취소 금액'), { target: { value: '35000' } });
     fireEvent.click(screen.getByRole('button', { name: '부분 취소 확정' }));
-    fireEvent.click(screen.getByRole('button', { name: /일부 지원금 결제/ }));
+    fireEvent.click(screen.getByRole('button', { name: /일부 지원금 결제(?! 삭제)/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('부분 취소 · 금액 재확인 필요');
     fireEvent.click(screen.getByRole('button', { name: '분류 필요로 되돌리기' }));
     expect(screen.getByText('이전 지원금 반영 30,000원')).toBeInTheDocument();
@@ -284,7 +284,7 @@ describe('app entry flows', () => {
     fireEvent.click(screen.getByRole('button', { name: '지출 등록' }));
     fireEvent.click(screen.getByRole('button', { name: /결제 내역 확인/ }));
     expect(screen.getByText(/테스트 카페/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /테스트 카페/ }));
+    fireEvent.click(screen.getByRole('button', { name: /테스트 카페(?! 삭제)/ }));
     expect(screen.getByRole('heading', { name: '결제 상세' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '수정 · 분류 변경' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '취소 확인' })).toBeInTheDocument();
@@ -488,7 +488,7 @@ describe('app entry flows', () => {
     }] }));
     await renderApp();
     fireEvent.click(screen.getByRole('button', { name: /결제 내역 확인/ }));
-    fireEvent.click(screen.getByRole('button', { name: /되돌릴 결제/ }));
+    fireEvent.click(screen.getByRole('button', { name: /되돌릴 결제(?! 삭제)/ }));
     fireEvent.click(screen.getByRole('button', { name: '분류 필요로 되돌리기' }));
     expect(await screen.findByRole('heading', { name: '분류 필요' })).toBeInTheDocument();
     expect(screen.getByText('되돌릴 결제')).toBeInTheDocument();
