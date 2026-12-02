@@ -450,10 +450,11 @@ private fun openAppIntent(context: Context, requestCode: Int): PendingIntent? {
 }
 
 /** Keeps the group summary in step with the payment notices still showing. */
-internal fun refreshPaymentGroupSummary(context: Context) {
+internal fun refreshPaymentGroupSummary(context: Context, justCancelled: Set<Int> = emptySet()) {
     try {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val count = manager.activeNotifications.count { it.notification.group == PAYMENT_NOTIFICATION_GROUP && it.id != PAYMENT_SUMMARY_NOTIFICATION_ID }
+        // A notice cancelled a moment ago can still be listed as active.
+        val count = manager.activeNotifications.count { it.notification.group == PAYMENT_NOTIFICATION_GROUP && it.id != PAYMENT_SUMMARY_NOTIFICATION_ID && it.id !in justCancelled }
         if (count == 0 || !canPostNotifications(context)) { manager.cancel(PAYMENT_SUMMARY_NOTIFICATION_ID); return }
         val summary = NotificationCompat.Builder(context, ensurePaymentChannel(context))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -469,12 +470,14 @@ internal fun refreshPaymentGroupSummary(context: Context) {
     }
 }
 
-/** Removes the notices of items the app has saved. */
-internal fun cancelPaymentNotifications(context: Context, sourceIds: List<String>) {
-    if (sourceIds.isEmpty()) return
-    val manager = NotificationManagerCompat.from(context)
-    sourceIds.forEach { manager.cancel(paymentNotificationId(it)) }
-    refreshPaymentGroupSummary(context)
+/** Removes every payment notice once the person is looking at the app. */
+internal fun clearPaymentNotifications(context: Context) {
+    try {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.activeNotifications.filter { it.notification.group == PAYMENT_NOTIFICATION_GROUP || it.id == PAYMENT_SUMMARY_NOTIFICATION_ID }.forEach { manager.cancel(it.tag, it.id) }
+    } catch (error: Exception) {
+        Log.e(SMS_LOG_TAG, "Failed to clear payment notifications", error)
+    }
 }
 
 internal fun postApprovalQueuedNotification(
@@ -777,17 +780,21 @@ class SmsBridgePlugin : Plugin() {
 
     @com.getcapacitor.PluginMethod
     fun acknowledgePendingWithdrawals(call: PluginCall) {
-        val ids = call.getArray("ids") ?: JSArray()
-        acknowledgeQueue(prefs, WITHDRAWAL_QUEUE_KEY, ids)
-        cancelPaymentNotifications(context, (0 until ids.length()).mapNotNull { ids.optString(it, null) })
+        acknowledgeQueue(prefs, WITHDRAWAL_QUEUE_KEY, call.getArray("ids") ?: JSArray())
         call.resolve()
     }
 
     @com.getcapacitor.PluginMethod
     fun acknowledgePendingApprovals(call: PluginCall) {
-        val ids = call.getArray("ids") ?: JSArray()
-        acknowledgeQueue(prefs, QUEUE_KEY, ids)
-        cancelPaymentNotifications(context, (0 until ids.length()).mapNotNull { ids.optString(it, null) })
+        acknowledgeQueue(prefs, QUEUE_KEY, call.getArray("ids") ?: JSArray())
+        call.resolve()
+    }
+
+    // Called only while the app is in front: a payment the app saved in the background
+    // keeps its notice until the person opens the app.
+    @com.getcapacitor.PluginMethod
+    fun clearPaymentNotifications(call: PluginCall) {
+        clearPaymentNotifications(context)
         call.resolve()
     }
 

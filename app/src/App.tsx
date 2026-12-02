@@ -250,7 +250,10 @@ function App() {
     if (!nativePlatform) return;
     void refreshNotificationStates();
     let handle: { remove: () => Promise<void> } | null = null;
-    void CapacitorApp.addListener('appStateChange', ({ isActive }) => { if (isActive) void refreshNotificationStates(); })
+    // Payment notices have done their job once the person is looking at the app (decision 2026-12-03).
+    const clearNotices = () => { void SmsBridge.clearPaymentNotifications().catch(() => undefined); };
+    clearNotices();
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => { if (isActive) { void refreshNotificationStates(); clearNotices(); } })
       .then((listener) => { handle = listener; })
       .catch(() => undefined);
     return () => { if (handle) void handle.remove(); };
@@ -395,6 +398,7 @@ function App() {
       if (!reviewResult.items.length) setPanel('cancel-review');
     }
     batch.crossedAlerts.forEach((item) => { void sendBudgetAlerts(item.alerts, item.bucket, item.category); });
+    if (document.visibilityState === 'visible') void SmsBridge.clearPaymentNotifications().catch(() => undefined);
     if (topUpResult.imported) show(`페이 충전 출금 ${topUpResult.imported}건을 분류 필요에 추가했습니다.`);
     if (batch.appliedApprovals.length || batch.autoCancelled.length) show(`${batch.appliedApprovals.length}건의 승인 결제를 자동 반영했습니다.${batch.autoCancelled.length ? ` 취소 ${batch.autoCancelled.length}건도 반영했습니다.` : ''}`);
   }, [periodScope, budgetLimits.resident, budgetLimits.studySpace, categoryLimits]);

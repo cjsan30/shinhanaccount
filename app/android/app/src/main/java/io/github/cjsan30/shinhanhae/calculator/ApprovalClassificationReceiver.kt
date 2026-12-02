@@ -31,7 +31,7 @@ class ApprovalClassificationReceiver : BroadcastReceiver() {
             val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
             if (notificationId != 0) {
                 androidx.core.app.NotificationManagerCompat.from(context).cancel(notificationId)
-                refreshPaymentGroupSummary(context)
+                refreshPaymentGroupSummary(context, setOf(notificationId))
             }
             return
         }
