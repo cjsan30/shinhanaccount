@@ -10,6 +10,7 @@ const OPEN_THRESHOLD = 44;
  * A vertical scroll never opens it, and a tap on an open row only closes it.
  * An open row closes again when the list scrolls or anything outside it is touched;
  * it never closes on a timer, so the button cannot vanish under a finger.
+ * [삭제] responds to the touch itself, so it works right after a quick swipe too.
  */
 export function SwipeDeleteRow({ label, open, onOpenChange, onDelete, radius = 14, children }: Props) {
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -19,6 +20,7 @@ export function SwipeDeleteRow({ label, open, onOpenChange, onDelete, radius = 1
   const [drag, setDrag] = useState<number | null>(null);
   const offset = drag ?? (open ? -ACTION_WIDTH : 0);
   const rowRef = useRef<HTMLDivElement>(null);
+  const deleteTouch = useRef<{ x: number; y: number } | null>(null);
   const close = useRef(onOpenChange);
   close.current = onOpenChange;
   useEffect(() => {
@@ -35,7 +37,33 @@ export function SwipeDeleteRow({ label, open, onOpenChange, onDelete, radius = 1
     };
   }, [open]);
   return <div ref={rowRef} className={`swipe-row${open ? ' is-open' : ''}`} style={{ borderRadius: radius }}>
-    <button type="button" className="swipe-row__delete" style={{ borderRadius: radius }} aria-label={`${label} 삭제`} tabIndex={open ? 0 : -1} onClick={onDelete}>삭제</button>
+    <button
+      type="button"
+      className="swipe-row__delete"
+      style={{ borderRadius: radius }}
+      aria-label={`${label} 삭제`}
+      tabIndex={open ? 0 : -1}
+      // A quick swipe leaves the WebView in a fling for about a second, and it turns the next
+      // tap into "stop the fling" without a click. Touches still arrive, so a touch that lifts
+      // where it landed deletes at once; the click stays for mouse and keyboard.
+      onTouchStart={(event) => {
+        const touch = event.touches[0];
+        deleteTouch.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+      }}
+      onTouchMove={(event) => {
+        const touch = event.touches[0];
+        const start = deleteTouch.current;
+        if (start && touch && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) deleteTouch.current = null;
+      }}
+      onTouchEnd={(event) => {
+        const tapped = deleteTouch.current !== null && open;
+        deleteTouch.current = null;
+        if (!tapped) return;
+        event.preventDefault(); // no click follows, so the row is not deleted twice
+        onDelete();
+      }}
+      onClick={onDelete}
+    >삭제</button>
     <div
       className={`swipe-row__content${drag === null ? '' : ' is-dragging'}`}
       style={offset ? { transform: `translateX(${offset}px)` } : undefined}
