@@ -1,4 +1,4 @@
-import type { StatementTableGeometry } from '../../../domain/statementMasking';
+import type { MaskRect, StatementTableGeometry } from '../../../domain/statementMasking';
 
 /** RGBA pixels in row-major order, as returned by `CanvasRenderingContext2D.getImageData`. */
 export type PixelImage = { width: number; height: number; data: Uint8ClampedArray };
@@ -67,4 +67,25 @@ export function detectStatementTableGeometry(image: PixelImage, scale: number, r
   const left = outerVertical(Math.floor(15 * scale), Math.ceil(60 * scale), 'left') ?? strongestVertical(Math.floor(20 * scale), Math.ceil(45 * scale)) ?? middle(leftEdges);
   const right = outerVertical(Math.floor(500 * scale), Math.ceil(590 * scale), 'right') ?? strongestVertical(Math.floor(530 * scale), Math.ceil(560 * scale)) ?? middle(rightEdges);
   return { left, right, horizontalLines };
+}
+
+/**
+ * The table cell that contains the point (x, y): between the horizontal rules just above and
+ * below it, and the vertical rules left and right of it. A vertical rule must run the whole
+ * height between those two rules, which the digits written inside the cell never do.
+ * Returns the cell's inside, or undefined when the grid around the point cannot be found.
+ */
+export function findStatementCell(image: PixelImage, x: number, y: number, horizontalLines: number[]): MaskRect | undefined {
+  const { width, data: pixels } = image;
+  const darkAt = (px: number, py: number) => { const offset = (py * width + px) * 4; return pixels[offset] < 125 && pixels[offset + 1] < 125 && pixels[offset + 2] < 125; };
+  const above = horizontalLines.filter((line) => line < y); const below = horizontalLines.filter((line) => line > y);
+  if (!above.length || !below.length) return undefined;
+  let top = Math.max(...above); const bottom = Math.min(...below);
+  while (top + 1 < bottom && darkAt(Math.round(x), top + 1)) top += 1; // a rule can be two pixels thick
+  if (bottom - top < 4) return undefined;
+  const spans = (px: number) => { for (let py = top + 1; py < bottom; py += 1) if (!darkAt(px, py)) return false; return true; };
+  let left = -1; for (let px = Math.floor(x); px >= 0; px -= 1) if (spans(px)) { left = px; break; }
+  let right = -1; for (let px = Math.ceil(x); px < width; px += 1) if (spans(px)) { right = px; break; }
+  if (left < 0 || right < 0 || right - left < 4) return undefined;
+  return { x: left + 1, y: top + 1, width: right - left - 1, height: bottom - top - 1 };
 }
