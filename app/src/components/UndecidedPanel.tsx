@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PencilSimple } from '@phosphor-icons/react';
 import { getRemainingPaymentAmount, getSupportAmount, type LedgerEntry } from '../domain/ledger';
 import { type AnyPolicyItemDefinition } from '../domain/policy';
@@ -12,9 +12,39 @@ type Props = { entries: LedgerEntry[]; allEntries?: LedgerEntry[]; items: readon
 
 export function UndecidedPanel({ entries, allEntries = entries, items, onResolveDuplicate, onClassify, onExclude, onSupportAmountChange, onDelete }: Props) {
   const [openRowId, setOpenRowId] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [expandedAmounts, setExpandedAmounts] = useState<string[]>([]);
+  // Decision 2026-12-03: the amount itself becomes the input; leaving it (scroll, a touch
+  // elsewhere, [완료]) saves it, and an invalid value falls back to the saved amount.
+  const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
   const [amountError, setAmountError] = useState<string | null>(null);
+  const amountInput = useRef<HTMLInputElement>(null);
+  const errorTimer = useRef<number | undefined>(undefined);
+  const editingId = editing?.id;
+  useEffect(() => {
+    if (!editingId) return;
+    // The keypad covers the lower screen, so bring the input up once it has opened.
+    // Scrolls in the first moment come from that and from the keypad, not the person.
+    const armedAt = Date.now() + 700;
+    const reveal = window.setTimeout(() => amountInput.current?.scrollIntoView?.({ block: 'center' }), 300);
+    const leave = () => { if (Date.now() >= armedAt) amountInput.current?.blur(); };
+    document.addEventListener('scroll', leave, true);
+    return () => { window.clearTimeout(reveal); document.removeEventListener('scroll', leave, true); };
+  }, [editingId]);
+  useEffect(() => () => window.clearTimeout(errorTimer.current), []);
+  /** False when the typed amount was rejected; the saved amount stays. */
+  const commitAmount = (entry: LedgerEntry): boolean => {
+    if (!editing || editing.id !== entry.id) return true;
+    const text = editing.value.replace(/[,\s]/g, '');
+    setEditing(null);
+    const value = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value <= 0 || value > getRemainingPaymentAmount(entry)) {
+      setAmountError('지원금 반영 금액은 결제 금액 이하로 입력해 주세요.');
+      window.clearTimeout(errorTimer.current);
+      errorTimer.current = window.setTimeout(() => setAmountError(null), 4000);
+      return false;
+    }
+    if (value !== getSupportAmount(entry)) onSupportAmountChange?.(entry.id, value);
+    return true;
+  };
   const [selected, setSelected] = useState<string[]>([]);
   const [itemKey, setItemKey] = useState<string>(items[0]?.key ?? 'food');
   const [saveRule, setSaveRule] = useState(false);
@@ -29,11 +59,9 @@ export function UndecidedPanel({ entries, allEntries = entries, items, onResolve
   }, [entries]);
   const toggle = (id: string) => setSelected((current) => current.includes(id) ? current.filter((candidate) => candidate !== id) : [...current, id]);
   const classifySelected = () => {
-    const edits = selected.map((id) => ({ entry: entries.find((entry) => entry.id === id)!, value: drafts[id] }));
-    if (edits.some(({ entry, value }) => value !== undefined && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0 || Number(value) > getRemainingPaymentAmount(entry)))) {
-      setAmountError('지원금 반영 금액은 남은 결제 금액 이하의 양의 정수로 입력해 주세요.'); return;
-    }
-    edits.forEach(({ entry, value }) => { if (value !== undefined) onSupportAmountChange?.(entry.id, Number(value)); });
+    // An amount still being typed is saved first; a rejected one stops the classification.
+    const pending = editing && entries.find((entry) => entry.id === editing.id);
+    if (pending && !commitAmount(pending)) return;
     onClassify(selected, item!, saveRule);
     setSelected([]);
     setSaveRule(false);
@@ -50,18 +78,10 @@ export function UndecidedPanel({ entries, allEntries = entries, items, onResolve
       {entries.map((entry) => { const { isPortion, primaryAmount } = getPaymentAmountDisplay(entry); const date = entry.occurredAt.slice(0, 16).replace('T', ' '); const card = <article className={`reclassify-card${isPortion ? ' reclassify-card--portion' : ''}${entry.duplicateCandidateIds?.length ? ' reclassify-card--duplicate' : ''}`}>
           <label className="undecided-check"><input type="checkbox" aria-label={`${entry.merchant} 선택`} disabled={Boolean(entry.duplicateCandidateIds?.length)} checked={selected.includes(entry.id)} onChange={() => toggle(entry.id)} /></label>
           <div className="reclassify-card__merchant"><strong>{entry.merchant}</strong>{isPortion && <time>{date}</time>}</div>
-          <div className="reclassify-card__meta">{!isPortion && <time>{date}</time>}{onSupportAmountChange && !entry.duplicateCandidateIds?.length ? <button type="button" className="support-amount-toggle" aria-label={`${entry.merchant} 지원금 반영 금액 수정`} aria-expanded={expandedAmounts.includes(entry.id)} aria-controls={expandedAmounts.includes(entry.id) ? `support-amount-${entry.id}` : undefined} onClick={() => setExpandedAmounts((current) => current.includes(entry.id) ? current.filter((id) => id !== entry.id) : [...current, entry.id])}><span>{isPortion && <em>지원금 </em>}{won(primaryAmount)}</span><PencilSimple aria-hidden="true" focusable="false" /></button> : <b>{isPortion && <em>지원금 </em>}{won(primaryAmount)}</b>}{isPortion && <small className="payment-original-amount">원결제 {won(entry.amount)}</small>}</div>
-          {onSupportAmountChange && !entry.duplicateCandidateIds?.length && (entry.previousClassification || entry.supportAmountReviewRequired || expandedAmounts.includes(entry.id)) && <div className="support-amount-controls">
+          <div className="reclassify-card__meta">{!isPortion && <time>{date}</time>}{onSupportAmountChange && !entry.duplicateCandidateIds?.length ? (editing?.id === entry.id ? <input ref={amountInput} className="support-amount-input" aria-label={`${entry.merchant} 지원금 반영 금액`} inputMode="numeric" enterKeyHint="done" autoFocus value={editing.value} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setEditing({ id: entry.id, value: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setEditing(null); }} onBlur={() => { commitAmount(entry); }} /> : <button type="button" className="support-amount-toggle" aria-label={`${entry.merchant} 지원금 반영 금액 수정`} onClick={() => { setAmountError(null); setEditing({ id: entry.id, value: String(getSupportAmount(entry)) }); }}><span>{isPortion && <em>지원금 </em>}{won(primaryAmount)}</span><PencilSimple aria-hidden="true" focusable="false" /></button>) : <b>{isPortion && <em>지원금 </em>}{won(primaryAmount)}</b>}{isPortion && <small className="payment-original-amount">원결제 {won(entry.amount)}</small>}</div>
+          {onSupportAmountChange && !entry.duplicateCandidateIds?.length && (entry.previousClassification || entry.supportAmountReviewRequired) && <div className="support-amount-controls">
             {entry.previousClassification && <small>이전 분류 · {items.find((candidate) => candidate.bucket === entry.previousClassification?.bucket && candidate.ledgerCategories.includes(entry.previousClassification.category))?.label ?? entry.previousClassification.category}</small>}
             {entry.supportAmountReviewRequired && <strong className="support-amount-review">부분 취소 · 금액 재확인 필요{entry.previousSupportAmount !== undefined && <small>이전 지원금 반영 {won(entry.previousSupportAmount)}</small>}</strong>}
-            {expandedAmounts.includes(entry.id) && <div className="support-amount-editor" id={`support-amount-${entry.id}`}>
-              <label><span>지원금 반영 금액</span><input aria-label={`${entry.merchant} 지원금 반영 금액`} inputMode="numeric" value={drafts[entry.id] ?? String(getSupportAmount(entry))} onChange={(event) => { setDrafts((current) => ({ ...current, [entry.id]: event.target.value })); setAmountError(null); }} onBlur={() => {
-                const value = drafts[entry.id];
-                if (value === undefined) return;
-                if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0 || Number(value) > getRemainingPaymentAmount(entry)) { setAmountError('지원금 반영 금액을 확인해 주세요. 남은 결제 금액을 초과할 수 없습니다.'); return; }
-                onSupportAmountChange(entry.id, Number(value));
-              }} /></label>
-            </div>}
           </div>}
         </article>;
         return <div key={entry.id}>

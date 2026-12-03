@@ -794,35 +794,6 @@
   line-height: 1.35;
 }
 
-.support-amount-editor {
-  display: grid;
-  gap: 8px;
-  margin: 4px 0 18px;
-  padding: 14px;
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: #ffffff08;
-  min-width: 0;
-}
-
-.support-amount-editor small {
-  display: block;
-  color: #becbd9;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.sheet .support-amount-editor label {
-  margin: 0;
-}
-
-.support-amount-editor input,
-.history-search input {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-}
-
 .import-reuse-statement {
   display: grid;
   grid-template-columns: 20px minmax(0,1fr);
@@ -1231,39 +1202,6 @@
   outline-offset: 3px;
 }
 
-.reclassify-card .support-amount-editor {
-  margin: 0;
-  padding: 8px 0 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.sheet .support-amount-editor label {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(90px, 120px);
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  font-size: 14px;
-}
-
-.support-amount-editor label > span {
-  min-width: 0;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-
-.sheet .support-amount-editor input {
-  min-height: 44px;
-  margin: 0;
-  padding: 10px 8px;
-  text-align: right;
-  letter-spacing: 0;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-}
-
 @media (max-width:390px) {
   .reclassify-card__meta .support-amount-toggle {
     font-size: 14px;
@@ -1373,4 +1311,36 @@
   .swipe-row__content {
     transition: none;
   }
+}
+
+/* The amount turns into this input in place (decision 2026-12-03). */
+.reclassify-card .reclassify-card__meta input.support-amount-input {
+  /* Same footprint as the amount text, so the date above is never covered. */
+  width: 7.5em;
+  height: 36px;
+  min-height: 0;
+  margin: -4px 0;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-field);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: #e8f0f8;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  line-height: 1;
+  text-align: right;
+}
+
+.reclassify-card .reclassify-card__meta input.support-amount-input:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.history-search input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }

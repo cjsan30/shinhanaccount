@@ -83,17 +83,18 @@ describe('undecided panel', () => {
 
 describe('subsidy amount controls', () => {
   const entry = { id: 'portion', merchant: '지원금 일부 결제', amount: 50000, cardLast4: '1234', occurredAt: '2026-09-20T12:00:00+09:00', status: 'undecided' as const };
-  it('opens and folds the amount editor with Enter and Space without selecting the expense', async () => {
+  it('edits the amount from the keyboard without selecting the expense', async () => {
     const user = userEvent.setup();
-    render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} onSupportAmountChange={vi.fn()} />);
-    const toggle = screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' });
-    toggle.focus();
+    const amount = vi.fn();
+    render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} onSupportAmountChange={amount} />);
+    screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' }).focus();
     await user.keyboard('{Enter}');
-    expect(screen.getByLabelText('지원금 일부 결제 지원금 반영 금액')).toBeInTheDocument();
+    const input = screen.getByLabelText('지원금 일부 결제 지원금 반영 금액');
+    expect(input).toHaveFocus();
     expect(screen.getByLabelText('지원금 일부 결제 선택')).not.toBeChecked();
-    await user.keyboard(' ');
+    await user.keyboard('40000{Enter}');
+    expect(amount).toHaveBeenCalledWith('portion', 40000);
     expect(screen.queryByLabelText('지원금 일부 결제 지원금 반영 금액')).not.toBeInTheDocument();
-    expect(toggle).toHaveFocus();
   });
   it('keeps the amount non-interactive when editing is unavailable', () => {
     render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} />);
@@ -107,87 +108,102 @@ describe('subsidy amount controls', () => {
     expect(screen.getByLabelText('지원금 일부 결제 선택')).toBeChecked();
     expect(screen.getByRole('button', { name: '바로 분류' })).toBeInTheDocument();
   });
-  it('commits a valid portion before classification and rejects out-of-range drafts', () => {
+  it('commits a valid portion before classification and rejects out-of-range amounts', () => {
     const amount = vi.fn(); const classify = vi.fn();
     render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={classify} onExclude={vi.fn()} onSupportAmountChange={amount} />);
     fireEvent.click(screen.getByLabelText('지원금 일부 결제 선택'));
     fireEvent.click(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' }));
     fireEvent.change(screen.getByLabelText('지원금 일부 결제 지원금 반영 금액'), { target: { value: '50001' } });
     fireEvent.click(screen.getByRole('button', { name: '바로 분류' }));
-    expect(classify).not.toHaveBeenCalled(); expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(classify).not.toHaveBeenCalled(); expect(screen.getByRole('alert')).toHaveTextContent('지원금 반영 금액은 결제 금액 이하로 입력해 주세요.');
+    fireEvent.click(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' }));
     fireEvent.change(screen.getByLabelText('지원금 일부 결제 지원금 반영 금액'), { target: { value: '30000' } });
     fireEvent.click(screen.getByRole('button', { name: '바로 분류' }));
     expect(amount).toHaveBeenCalledWith('portion', 30000); expect(classify).toHaveBeenCalledOnce();
     expect(amount.mock.invocationCallOrder[0]).toBeLessThan(classify.mock.invocationCallOrder[0]);
   });
-  it('keeps ordinary expenses collapsed and classifies without any amount edit', () => {
+  it('shows the amount as a button and classifies without any amount edit', () => {
     const amount = vi.fn(); const classify = vi.fn();
     render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={classify} onExclude={vi.fn()} onSupportAmountChange={amount} />);
     const toggle = screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(toggle.closest('article')).toHaveClass('reclassify-card');
     expect(toggle.closest('.reclassify-card__meta')).not.toBeNull();
     expect(toggle).toHaveTextContent('50,000원');
     expect(toggle.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
-    expect(toggle).not.toHaveAttribute('aria-controls');
     expect(document.querySelector('.support-amount-controls')).toBeNull();
     expect(screen.queryByLabelText('지원금 일부 결제 지원금 반영 금액')).not.toBeInTheDocument();
-    expect(screen.getByText('50,000원')).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('지원금 일부 결제 선택'));
     fireEvent.click(screen.getByRole('button', { name: '바로 분류' }));
     expect(amount).not.toHaveBeenCalled();
     expect(classify).toHaveBeenCalledWith(['portion'], expect.objectContaining({ key: 'housing' }), false);
   });
-  it('expands only the requested card, removes the helper copy, and preserves the draft when folded', () => {
+  it('turns the tapped amount into an input in place and saves it when left', () => {
     const other = { ...entry, id: 'other', merchant: '다른 결제' };
     const amount = vi.fn();
     render(<UndecidedPanel entries={[entry, other]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} onSupportAmountChange={amount} />);
-    const toggle = screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle).toHaveAttribute('aria-controls', 'support-amount-portion');
+    const card = screen.getByText('지원금 일부 결제').closest('article')!;
+    fireEvent.click(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' }));
     const input = screen.getByLabelText('지원금 일부 결제 지원금 반영 금액');
-    expect(input.closest('.support-amount-editor')).toHaveAttribute('id', 'support-amount-portion');
-    expect(input.parentElement?.firstElementChild).toHaveTextContent('지원금 반영 금액');
-    expect(input.closest('article')).toBe(toggle.closest('article'));
+    expect(input).toHaveValue('50000');
+    expect(input.closest('.reclassify-card__meta')).not.toBeNull();
+    expect(input.closest('article')).toBe(card);
+    expect(screen.queryByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('다른 결제 지원금 반영 금액')).not.toBeInTheDocument();
-    expect(screen.queryByText(/중 지원금으로 처리할 금액만 입력/)).not.toBeInTheDocument();
-    fireEvent.change(input, { target: { value: '30000' } });
+    fireEvent.change(input, { target: { value: '30,000' } });
     fireEvent.blur(input);
     expect(amount).toHaveBeenCalledWith('portion', 30000);
-    fireEvent.click(toggle);
     expect(screen.queryByLabelText('지원금 일부 결제 지원금 반영 금액')).not.toBeInTheDocument();
-    fireEvent.click(toggle);
-    expect(screen.getByLabelText('지원금 일부 결제 지원금 반영 금액')).toHaveValue('30000');
+    expect(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })).toBeInTheDocument();
+  });
+  it('saves on scroll and Enter, and Escape keeps the saved amount', () => {
+    const amount = vi.fn();
+    render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} onSupportAmountChange={amount} />);
+    const open = () => { fireEvent.click(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })); return screen.getByLabelText('지원금 일부 결제 지원금 반영 금액'); };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-03T10:00:00+09:00'));
+    let input = open();
+    input.focus();
+    fireEvent.change(input, { target: { value: '20000' } });
+    fireEvent.scroll(document); // the keypad opening scrolls the page; that is not the person leaving
+    expect(amount).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date('2026-12-03T10:00:01+09:00'));
+    fireEvent.scroll(document);
+    expect(amount).toHaveBeenLastCalledWith('portion', 20000);
+    vi.useRealTimers();
+    input = open();
+    input.focus();
+    fireEvent.change(input, { target: { value: '25000' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(amount).toHaveBeenLastCalledWith('portion', 25000);
+    input = open();
+    fireEvent.change(input, { target: { value: '1' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(amount).toHaveBeenCalledTimes(2);
+    expect(screen.queryByLabelText('지원금 일부 결제 지원금 반영 금액')).not.toBeInTheDocument();
   });
   it('updates the main amount after saving and removes the original subtitle when restored to full support', () => {
     const props = { items: POLICY_ITEMS, onClassify: vi.fn(), onExclude: vi.fn(), onSupportAmountChange: vi.fn() };
     const { rerender } = render(<UndecidedPanel {...props} entries={[entry]} />);
-    const toggle = screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' });
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' }));
     fireEvent.change(screen.getByLabelText('지원금 일부 결제 지원금 반영 금액'), { target: { value: '30000' } });
     fireEvent.blur(screen.getByLabelText('지원금 일부 결제 지원금 반영 금액'));
     expect(props.onSupportAmountChange).toHaveBeenCalledWith(entry.id, 30000);
     rerender(<UndecidedPanel {...props} entries={[{ ...entry, supportAmount: 30000 }]} />);
-    fireEvent.click(toggle);
-    expect(toggle).toHaveTextContent('지원금 30,000원');
+    expect(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })).toHaveTextContent('지원금 30,000원');
     expect(screen.getByText('원결제 50,000원')).toBeInTheDocument();
     expect(document.querySelector('.support-amount-controls')).toBeNull();
     rerender(<UndecidedPanel {...props} entries={[{ ...entry, supportAmount: 50000 }]} />);
-    expect(toggle).toHaveTextContent('50,000원');
+    expect(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })).toHaveTextContent('50,000원');
     expect(screen.queryByText(/원결제/)).not.toBeInTheDocument();
   });
-  it.each(['', '0', '-1', '1.5', '50001', '9007199254740992'])('cannot bypass invalid amount %s by closing the input', (value) => {
-    const amount = vi.fn(); const classify = vi.fn();
-    render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={classify} onExclude={vi.fn()} onSupportAmountChange={amount} />);
-    fireEvent.click(screen.getByLabelText('지원금 일부 결제 선택'));
-    const toggle = screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' });
-    fireEvent.click(toggle);
+  it.each(['', '0', '-1', '1.5', '50001', '9007199254740992'])('falls back to the saved amount for invalid amount %s', (value) => {
+    const amount = vi.fn();
+    render(<UndecidedPanel entries={[entry]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} onSupportAmountChange={amount} />);
+    fireEvent.click(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' }));
     fireEvent.change(screen.getByLabelText('지원금 일부 결제 지원금 반영 금액'), { target: { value } });
-    fireEvent.click(toggle);
-    fireEvent.click(screen.getByRole('button', { name: '바로 분류' }));
-    expect(amount).not.toHaveBeenCalled(); expect(classify).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fireEvent.blur(screen.getByLabelText('지원금 일부 결제 지원금 반영 금액'));
+    expect(amount).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('지원금 반영 금액은 결제 금액 이하로 입력해 주세요.');
+    expect(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })).toHaveTextContent('50,000원');
   });
   it('keeps partial-cancellation review and an already saved portion visible while folded', () => {
     const partial = { ...entry, cancelledAmount: 35000, supportAmountReviewRequired: true, previousSupportAmount: 30000 };
