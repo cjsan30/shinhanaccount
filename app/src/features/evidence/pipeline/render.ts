@@ -5,15 +5,24 @@ import { ReceiptOcr } from '../../../native/receiptOcr';
 import type { PolicyPeriod } from '../../../domain/budget';
 import { isInPeriodScope } from '../../../domain/periodSelectors';
 import { formatStatementAmount, redactStatementRows, type StatementRow } from '../../../domain/statementRedaction';
-import { clampMaskRect, isStatementPageFullyHidden, planAccountNumberMasks, planStatementRowMasks, statementHiddenReasons, statementPageRows, statementRowOccurredAt, type LabeledMaskRect, type MaskRect, type StatementTableGeometry } from '../../../domain/statementMasking';
-import { detectStatementTableGeometry } from './statementTableGeometry';
+import { ACCOUNT_NUMBER_MASK_LABEL, clampMaskRect, isInsideAnyMask, isStatementPageFullyHidden, planAccountNumberMasks, planStatementRowMasks, statementHiddenReasons, statementPageRows, statementRowOccurredAt, type LabeledMaskRect, type MaskRect, type StatementTableGeometry } from '../../../domain/statementMasking';
+import { detectStatementTableGeometry, findStatementCell } from './statementTableGeometry';
 import { ExportCancelled, type ExportProfile, type RasterImage, type ReportSummary } from './types';
 
 const won = (value: number) => `${Math.max(0, value).toLocaleString('ko-KR')}원`;
 
-function drawSolidMask(ctx: CanvasRenderingContext2D, rect: MaskRect) {
+/** Fills a hidden account number. Inside a found table cell it also names what was hidden. */
+function drawAccountMask(ctx: CanvasRenderingContext2D, rect: MaskRect, labelled: boolean) {
   const { x, y, width, height } = clampMaskRect(rect, ctx.canvas);
-  ctx.save(); ctx.fillStyle = '#e5e5e5'; ctx.fillRect(x, y, width, height); ctx.restore();
+  ctx.save(); ctx.fillStyle = '#e5e5e5'; ctx.fillRect(x, y, width, height);
+  if (labelled) {
+    let size = Math.max(9, Math.min(16, height * .48));
+    ctx.font = `600 ${size}px Pretendard, "Noto Sans KR", sans-serif`;
+    const fits = ctx.measureText(ACCOUNT_NUMBER_MASK_LABEL).width;
+    if (fits > width - 6) { size = Math.max(8, size * (width - 6) / fits); ctx.font = `600 ${size}px Pretendard, "Noto Sans KR", sans-serif`; }
+    ctx.fillStyle = '#5c6770'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(ACCOUNT_NUMBER_MASK_LABEL, x + width / 2, y + height / 2);
+  }
+  ctx.restore();
 }
 
 function drawRowMask(ctx: CanvasRenderingContext2D, rect: LabeledMaskRect) {
@@ -64,10 +73,19 @@ export async function renderMaskedStatementPdf(file: File, rows: StatementRow[],
       // Pages containing no visible transaction are omitted. This saves output
       // size without reconstructing or changing the original table rows.
       if (isStatementPageFullyHidden(pageRows, hiddenReasons)) { page.cleanup(); onPage(); continue; }
-      planStatementRowMasks(pageRows, hiddenReasons, scale, canvas, geometry).forEach((rect) => drawRowMask(ctx, rect));
+      const rowMasks = planStatementRowMasks(pageRows, hiddenReasons, scale, canvas, geometry);
+      rowMasks.forEach((rect) => drawRowMask(ctx, rect));
       const text = await page.getTextContent();
-      const items = text.items.flatMap((item) => 'str' in item ? [{ str: item.str, x: Number(item.transform[4]), y: Number(item.transform[5]) }] : []);
-      planAccountNumberMasks(items, scale, canvas.height).forEach((rect) => drawSolidMask(ctx, rect));
+      const items = text.items.flatMap((item) => 'str' in item ? [{ str: item.str, x: Number(item.transform[4]), y: Number(item.transform[5]), width: Number(item.width) }] : []);
+      // Account numbers in rows that a block already hides need nothing more. Elsewhere the box
+      // fills only the number's own cell, so the deposit and balance beside it stay readable.
+      const accountMasks = planAccountNumberMasks(items, scale, canvas.height).filter((rect) => !isInsideAnyMask(rect, rowMasks));
+      const grid = accountMasks.length ? ctx.getImageData(0, 0, canvas.width, canvas.height) : undefined;
+      const lines = geometry?.horizontalLines ?? [];
+      accountMasks.forEach((rect) => {
+        const cell = grid && lines.length ? findStatementCell(grid, rect.x + rect.width / 2, rect.y + rect.height / 2, lines) : undefined;
+        drawAccountMask(ctx, cell ?? rect, cell !== undefined);
+      });
       result.push({ bytes: await jpeg(canvas, profile.quality), width: canvas.width, height: canvas.height }); canvas.width = 1; canvas.height = 1; page.cleanup(); onPage();
     }
   } finally { await task.destroy(); }
