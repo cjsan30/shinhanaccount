@@ -36,6 +36,31 @@ describe('swipe delete row', () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
+  it('deletes on the touch itself, since a tap right after a quick swipe gets no click', () => {
+    const onDelete = vi.fn();
+    render(<Row onDelete={onDelete} onTap={vi.fn()} />);
+    swipe(screen.getByRole('button', { name: 'GS25 5,000원' }), -120);
+    const remove = screen.getByRole('button', { name: 'GS25 삭제' });
+    fireEvent.touchStart(remove, { touches: [{ clientX: 380, clientY: 100 }] });
+    const lift = fireEvent.touchEnd(remove, { changedTouches: [{ clientX: 380, clientY: 100 }] });
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(lift).toBe(false); // default prevented, so the browser adds no second click
+
+    fireEvent.touchStart(remove, { touches: [{ clientX: 380, clientY: 100 }] });
+    fireEvent.touchMove(remove, { touches: [{ clientX: 380, clientY: 160 }] });
+    fireEvent.touchEnd(remove, { changedTouches: [{ clientX: 380, clientY: 160 }] });
+    expect(onDelete).toHaveBeenCalledTimes(1); // a finger sliding off is not a tap
+  });
+
+  it('does not delete from a touch while the row is closed', () => {
+    const onDelete = vi.fn();
+    render(<Row onDelete={onDelete} onTap={vi.fn()} />);
+    const remove = screen.getByRole('button', { name: 'GS25 삭제' });
+    fireEvent.touchStart(remove, { touches: [{ clientX: 380, clientY: 100 }] });
+    fireEvent.touchEnd(remove, { changedTouches: [{ clientX: 380, clientY: 100 }] });
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
   it('ignores a vertical scroll and a short push', () => {
     const { container } = render(<Row onDelete={vi.fn()} onTap={vi.fn()} />);
     const row = screen.getByRole('button', { name: 'GS25 5,000원' });
