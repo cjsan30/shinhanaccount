@@ -477,7 +477,6 @@ describe('app entry flows', () => {
     expect(rows.find((row) => row.label === '운동비')?.spent).toBe(0);
     expect(rows.find((row) => row.label === '식비')?.spent).toBe(0);
     expect(rows.find((row) => row.label === '카페')?.spent).toBe(4000);
-    expect(smsBridge.syncBudgetState.mock.lastCall![0].quickCategories[0].category).toBe('generalCafe');
   });
 
   it('returns a classified payment to the undecided panel from its detail screen', async () => {

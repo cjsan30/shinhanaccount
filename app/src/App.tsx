@@ -326,17 +326,11 @@ function App() {
   const recent = useMemo(() => getHistoryEntries(ledger), [ledger]);
   const detailTarget = detailTargetId ? ledger.entries.find((entry) => entry.id === detailTargetId) ?? null : null;
   const categorySpent = useMemo(() => selectSpentByCategory(ledger, allPolicyItems, periodScope), [ledger, allPolicyItems, periodScope]);
-  const quickCategories = useMemo(() => POLICY_ITEMS
-    .filter((item) => policy.plans[item.key] > 0)
-    .map((item) => ({ category: item.ledgerCategories[0], label: item.label, count: itemUsage.find((usage) => usage.item === item)?.count ?? 0 }))
-    .sort((left, right) => right.count - left.count || left.label.localeCompare(right.label, 'ko'))
-    .slice(0, 2)
-    .map(({ category, label }) => ({ category, label })), [itemUsage, policy]);
   const widgetDetailRows = useMemo(() => itemUsage.map(({ item, spent, count }) => ({ label: item.label, limit: getCategoryLimit(policy, item.ledgerCategories[0]), spent, count })).filter((item) => item.limit > 0).sort((left, right) => right.count - left.count || right.spent - left.spent || right.limit - left.limit).slice(0, 7).map(({ label, limit, spent }) => ({ label, limit, spent })), [itemUsage, policy]);
   const nativeRules = useMemo(() => buildNativeRuleSnapshot(merchantRules, allPolicyItems), [merchantRules, allPolicyItems]);
   useEffect(() => {
-    void SmsBridge.syncBudgetState({ categoryLimits, categorySpent, alertCategories, thresholds: ledger.alertThresholds, periodKey: activePolicy.periodKey, ...getNativeAlertRange(activePolicy.periodKey, policy.period), quickCategories, rules: nativeRules, payServices: PAY_SERVICES }).catch(() => undefined);
-  }, [policy.period, activePolicy.periodKey, alertCategories, categoryLimits, categorySpent, ledger.alertThresholds, quickCategories, nativeRules]);
+    void SmsBridge.syncBudgetState({ categoryLimits, categorySpent, alertCategories, thresholds: ledger.alertThresholds, periodKey: activePolicy.periodKey, ...getNativeAlertRange(activePolicy.periodKey, policy.period), rules: nativeRules, payServices: PAY_SERVICES }).catch(() => undefined);
+  }, [policy.period, activePolicy.periodKey, alertCategories, categoryLimits, categorySpent, ledger.alertThresholds, nativeRules]);
 
   useEffect(() => {
     void WidgetBridge.sync({

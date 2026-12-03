@@ -86,6 +86,8 @@ export function importBankTransactions(ledger: Ledger, transactions: ImportedBan
   return { ...result, ledger: { ...ledger, entries: result.entries }, excluded: 0, undecided: result.imported, skipped: transactions.length - importable.length, replacedDemo: replacesDemo };
 }
 export function applyPayment(ledger: Ledger, payment: NativeApproval, limits: Record<BudgetKey, number>, categoryLimits: Record<string, number> = {}, classifier: (merchant: string, amount: number) => PaymentClassification = () => ({ status: 'undecided' }), period?: PolicyPeriod): ApplyPaymentResult {
+  // Notification classify buttons are gone (decision 2026-12-03); a payment queued by an older
+  // version can still carry the choice made from one, so it is honoured here.
   const quickCategories: Record<string, Extract<PaymentClassification, { status: 'classified' }>> = {
     lodging: { status: 'classified', bucket: 'resident', category: 'lodging' }, food: { status: 'classified', bucket: 'resident', category: 'food' }, education: { status: 'classified', bucket: 'resident', category: 'education' }, transport: { status: 'classified', bucket: 'resident', category: 'transport' }, studyCafe: { status: 'classified', bucket: 'studySpace', category: 'studyCafe' }, generalCafe: { status: 'classified', bucket: 'studySpace', category: 'generalCafe' }, readingRoom: { status: 'classified', bucket: 'studySpace', category: 'readingRoom' },
   };
