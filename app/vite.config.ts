@@ -15,6 +15,9 @@ export default defineConfig(({ mode }) => ({
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
     globals: true,
+    // Role queries over a large form take most of a second on an idle machine. During a push the
+    // hooks, lint and build share the CPU, and such a test once ran past the default 5 s.
+    testTimeout: 15_000,
     coverage: {
       thresholds: {
         statements: 50,

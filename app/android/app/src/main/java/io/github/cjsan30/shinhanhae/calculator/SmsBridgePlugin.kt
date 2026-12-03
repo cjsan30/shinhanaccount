@@ -502,29 +502,7 @@ internal fun postApprovalQueuedNotification(
             .setAutoCancel(true)
             .setGroup(PAYMENT_NOTIFICATION_GROUP)
             .also { builder -> openAppIntent(context, notificationId)?.let(builder::setContentIntent) }
-        val state = try { JSONObject(prefs.getString(BUDGET_STATE_KEY, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
-        val quickCategories = state.optJSONArray("quickCategories") ?: org.json.JSONArray()
-        // Request codes are per notice: shared codes would let a later notice's
-        // extras replace an earlier notice's action.
-        for (index in 0 until minOf(2, quickCategories.length())) {
-            val item = quickCategories.optJSONObject(index) ?: continue
-            val category = item.optString("category")
-            val label = item.optString("label")
-            if (category.isBlank() || label.isBlank()) continue
-            val actionIntent = Intent(context, ApprovalClassificationReceiver::class.java)
-                .setAction(ApprovalClassificationReceiver.ACTION_CLASSIFY)
-                .putExtra(ApprovalClassificationReceiver.EXTRA_APPROVAL_ID, sourceId)
-                .putExtra(ApprovalClassificationReceiver.EXTRA_CATEGORY, category)
-                .putExtra(ApprovalClassificationReceiver.EXTRA_NOTIFICATION_ID, notificationId)
-            val actionPendingIntent = PendingIntent.getBroadcast(context, notificationId * 4 + index, actionIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            notification.addAction(0, "${label}로 분류", actionPendingIntent)
-        }
-        val undecidedIntent = Intent(context, ApprovalClassificationReceiver::class.java)
-            .setAction(ApprovalClassificationReceiver.ACTION_UNDECIDED)
-            .putExtra(ApprovalClassificationReceiver.EXTRA_APPROVAL_ID, sourceId)
-            .putExtra(ApprovalClassificationReceiver.EXTRA_NOTIFICATION_ID, notificationId)
-        val undecidedPendingIntent = PendingIntent.getBroadcast(context, notificationId * 4 + 3, undecidedIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        notification.addAction(0, "나중에 분류", undecidedPendingIntent)
+        // No classify buttons: the person classifies in the app (decision 2026-12-03).
         NotificationManagerCompat.from(context).notify(notificationId, notification.build())
         refreshPaymentGroupSummary(context)
         recordSmsDiagnostic(prefs, eventId, SmsDiagnosticStage.NOTIFICATION_POSTED, status = "success")
@@ -634,7 +612,6 @@ class SmsBridgePlugin : Plugin() {
         val alertCategories = call.getArray("alertCategories") ?: JSArray()
         val thresholds = call.getArray("thresholds") ?: JSArray()
         val periodKey = call.getString("periodKey") ?: ""
-        val quickCategories = call.getArray("quickCategories") ?: JSArray()
         val state = JSONObject()
             .put("categoryLimits", JSONObject(categoryLimits.toString()))
             .put("categorySpent", JSONObject(categorySpent.toString()))
@@ -643,7 +620,6 @@ class SmsBridgePlugin : Plugin() {
             .put("periodKey", periodKey)
             .put("periodStart", call.getString("periodStart") ?: "")
             .put("periodEnd", call.getString("periodEnd") ?: "")
-            .put("quickCategories", quickCategories)
             .put("rules", call.getArray("rules") ?: JSArray())
             .put("payServices", call.getArray("payServices") ?: JSArray())
         prefs.edit().putString(BUDGET_STATE_KEY, state.toString()).apply()
