@@ -47,7 +47,8 @@ class VerifyToolsPlugin : Plugin() {
         val delaySeconds = (call.getInt("delaySeconds") ?: 15).coerceIn(5, 120)
         val intent = Intent(context, VerifyTestApprovalReceiver::class.java).putExtra(EXTRA_AMOUNT, call.getInt("amount") ?: 5000)
             .putExtra(EXTRA_KIND, if (withdrawal) "withdrawal" else "approval")
-        val pending = PendingIntent.getBroadcast(context, TEST_APPROVAL_REQUEST, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        // Separate request codes so a fake top-up does not replace a fake payment waiting to fire.
+        val pending = PendingIntent.getBroadcast(context, TEST_APPROVAL_REQUEST + if (withdrawal) 1 else 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         context.getSystemService(AlarmManager::class.java)
             .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delaySeconds * 1000L, pending)
         call.resolve()

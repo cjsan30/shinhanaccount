@@ -124,8 +124,8 @@ class ShinhanMessageNotificationListener : NotificationListenerService() {
         var reviewQueued = 0
         var cancellationQueued = 0
         var withdrawalQueued = 0
-        val topUpNotices = mutableListOf<String>()
-        var budgetAlert: String? = null
+        val topUpNotices = mutableListOf<Pair<String, String>>()
+        val approvalNotices = mutableListOf<Triple<Approval, String, String?>>()
         for (candidate in candidates) {
             if (topUpAccount != null) {
                 val withdrawal = parseAccountWithdrawal(title, candidate.body, topUpAccount)?.copy(notificationPostedAt = candidate.postedAt)
@@ -135,7 +135,7 @@ class ShinhanMessageNotificationListener : NotificationListenerService() {
                     when (enqueueWithdrawal(prefs, withdrawal, sourceId)) {
                         EnqueueResult.ADDED -> {
                             withdrawalQueued += 1
-                            payTopUpLabel(withdrawal.counterparty, storedPayServices(prefs))?.let { topUpNotices += "$it ${"%,d".format(withdrawal.amount)}원" }
+                            payTopUpLabel(withdrawal.counterparty, storedPayServices(prefs))?.let { topUpNotices += sourceId to "$it ${"%,d".format(withdrawal.amount)}원 · 분류 필요" }
                         }
                         EnqueueResult.DUPLICATE -> Unit
                         EnqueueResult.WRITE_FAILED -> { recordSmsDiagnostic(prefs, eventId, SmsDiagnosticStage.QUEUE_COMMIT_FAILED, status = "error"); return }
@@ -170,7 +170,7 @@ class ShinhanMessageNotificationListener : NotificationListenerService() {
             when (enqueueApproval(prefs, approval, sourceId, sbn.packageName, candidate.postedAt)) {
                 EnqueueResult.ADDED -> {
                     queued += 1
-                    budgetAlert = consumeBudgetAlert(prefs, approval) ?: budgetAlert
+                    approvalNotices += Triple(approval, sourceId, consumeBudgetAlert(prefs, approval))
                 }
                 EnqueueResult.DUPLICATE -> Unit
                 EnqueueResult.WRITE_FAILED -> {
@@ -189,17 +189,16 @@ class ShinhanMessageNotificationListener : NotificationListenerService() {
         recordSmsDiagnostic(prefs, eventId, SmsDiagnosticStage.QUEUE_COMMITTED, status = "success", queueSize = queueSize)
         Log.i(NOTIFICATION_LOG_TAG, "$queued approval, $reviewQueued review, $cancellationQueued cancellation, $withdrawalQueued withdrawal notification(s) queued")
         SmsBridgePlugin.notifyApprovalQueued()
-        // Only withdrawals the web app's pay list names get a notice (decision 2026-11-26); its own id keeps a card notice beside it.
-        if (topUpNotices.isNotEmpty()) {
-            val noticeTitle = if (topUpNotices.size == 1) "${topUpNotices[0]} · 분류 필요" else "페이 충전 ${topUpNotices.size}건 · 분류 필요"
-            postReviewNotification(this, prefs, eventId, noticeTitle, "앱을 열어 지원금 사용 여부를 골라 주세요.", notificationId = 2005)
+        // Decision 2026-12-03: one notice per payment and per pay top-up, bundled under the app.
+        // Only withdrawals the web app's pay list names get a notice.
+        topUpNotices.forEach { (sourceId, title) ->
+            postReviewNotification(this, prefs, eventId, title, "앱을 열어 지원금 사용 여부를 골라 주세요.", notificationId = paymentNotificationId(sourceId))
         }
-        if (queued == 0 && reviewQueued == 0 && cancellationQueued == 0) return
-        when {
-            reviewQueued > 0 -> postReviewNotification(this, prefs, eventId, "결제 정보를 확인해 주세요", "일부 정보가 누락되었거나 겹칩니다. 앱에서 확인 후 등록하세요.")
-            cancellationQueued > 0 -> postReviewNotification(this, prefs, eventId, "취소 결제 확인", "기존 결제와 대조한 뒤 예산에서 제외합니다.")
-            else -> postApprovalQueuedNotification(this, prefs, eventId, budgetAlert)
+        approvalNotices.forEach { (approval, sourceId, budgetAlert) ->
+            postApprovalQueuedNotification(this, prefs, eventId, approval, sourceId, budgetAlert)
         }
+        if (reviewQueued > 0) postReviewNotification(this, prefs, eventId, "결제 정보를 확인해 주세요", "일부 정보가 누락되었거나 겹칩니다. 앱에서 확인 후 등록하세요.")
+        if (cancellationQueued > 0) postReviewNotification(this, prefs, eventId, "취소 결제 확인", "기존 결제와 대조한 뒤 예산에서 제외합니다.", notificationId = 2006)
         // Deliberately do not cancel the original Samsung Messages notification.
     }
 }

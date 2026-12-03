@@ -12,6 +12,7 @@ class ApprovalClassificationReceiver : BroadcastReceiver() {
         const val ACTION_UNDECIDED = "io.github.cjsan30.shinhanhae.calculator.UNDECIDED_APPROVAL"
         const val EXTRA_APPROVAL_ID = "approvalId"
         const val EXTRA_CATEGORY = "category"
+        const val EXTRA_NOTIFICATION_ID = "notificationId"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -26,6 +27,12 @@ class ApprovalClassificationReceiver : BroadcastReceiver() {
                 item.put("quickCategory", category)
             } else if (intent.action == ACTION_UNDECIDED) item.put("quickCategory", "undecided")
             prefs.edit().putString("pending_approvals", queue.toString()).apply()
+            // The choice is stored, so its notice has done its job.
+            val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
+            if (notificationId != 0) {
+                androidx.core.app.NotificationManagerCompat.from(context).cancel(notificationId)
+                refreshPaymentGroupSummary(context, setOf(notificationId))
+            }
             return
         }
     }

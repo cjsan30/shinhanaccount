@@ -45,6 +45,8 @@ type SmsBridgePlugin = {
   acknowledgePendingCancellations(options: { ids: string[] }): Promise<void>;
   consumePendingWithdrawals(): Promise<{ items: AccountWithdrawal[] }>;
   acknowledgePendingWithdrawals(options: { ids: string[] }): Promise<void>;
+  /** Removes payment notices; call only while the app is in front. */
+  clearPaymentNotifications(): Promise<void>;
   getSmsDiagnostics(): Promise<{ items: SmsDiagnosticEvent[] }>;
   clearSmsDiagnostics(): Promise<void>;
 };

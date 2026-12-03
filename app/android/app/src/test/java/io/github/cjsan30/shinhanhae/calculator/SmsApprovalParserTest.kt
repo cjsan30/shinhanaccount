@@ -290,4 +290,13 @@ class SmsApprovalParserTest {
         assertNull(payTopUpLabel("테스트 부동산 월세", services))
         assertNull(payTopUpLabel("카카오페이 입출금", JSONArray()))
     }
+
+    @Test
+    fun `gives each payment its own notice id and title`() {
+        val first = paymentNotificationId("notification-a")
+        assertEquals(first, paymentNotificationId("notification-a"))
+        assertTrue(first != paymentNotificationId("notification-b"))
+        assertTrue(listOf("notification-a", "notification-b", "x").all { paymentNotificationId(it) in 100_000 until 900_000 })
+        assertEquals("GS25 5,000원 승인", approvalNotificationTitle(Approval("1234", "2026-12-03T10:00:00+09:00", 5000, "GS25")))
+    }
 }

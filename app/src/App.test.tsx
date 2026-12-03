@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { smsBridge, notificationBridge, widgetBridge } = vi.hoisted(() => ({
   widgetBridge: { sync: vi.fn() },
-  smsBridge: { addListener: vi.fn(), configure: vi.fn(), clearConfiguration: vi.fn(), getConfiguration: vi.fn(), syncBudgetState: vi.fn(), injectTestApproval: vi.fn(), injectTestNotificationApproval: vi.fn(), scheduleTestApproval: vi.fn(), getNotificationAccessStatus: vi.fn(), openNotificationAccessSettings: vi.fn(), consumePendingApprovals: vi.fn(), acknowledgePendingApprovals: vi.fn(), consumePendingApprovalReviews: vi.fn(), acknowledgePendingApprovalReviews: vi.fn(), consumePendingCancellations: vi.fn(), acknowledgePendingCancellations: vi.fn(), consumePendingWithdrawals: vi.fn(), acknowledgePendingWithdrawals: vi.fn(), configureTopUpAccount: vi.fn() },
+  smsBridge: { addListener: vi.fn(), configure: vi.fn(), clearConfiguration: vi.fn(), getConfiguration: vi.fn(), syncBudgetState: vi.fn(), injectTestApproval: vi.fn(), injectTestNotificationApproval: vi.fn(), scheduleTestApproval: vi.fn(), getNotificationAccessStatus: vi.fn(), openNotificationAccessSettings: vi.fn(), consumePendingApprovals: vi.fn(), acknowledgePendingApprovals: vi.fn(), consumePendingApprovalReviews: vi.fn(), acknowledgePendingApprovalReviews: vi.fn(), consumePendingCancellations: vi.fn(), acknowledgePendingCancellations: vi.fn(), consumePendingWithdrawals: vi.fn(), acknowledgePendingWithdrawals: vi.fn(), clearPaymentNotifications: vi.fn(), configureTopUpAccount: vi.fn() },
   notificationBridge: { requestPermission: vi.fn(), getPermissionStatus: vi.fn(), openNotificationSettings: vi.fn(), show: vi.fn() },
 }));
 vi.mock('./native/smsBridge', () => ({ SmsBridge: smsBridge }));
@@ -40,6 +40,7 @@ beforeEach(() => {
     return { remove: vi.fn().mockResolvedValue(undefined) };
   });
   smsBridge.syncBudgetState.mockResolvedValue(undefined);
+  smsBridge.clearPaymentNotifications.mockResolvedValue(undefined);
   smsBridge.consumePendingApprovals.mockResolvedValue({ items: [] });
   smsBridge.acknowledgePendingApprovals.mockResolvedValue(undefined);
   smsBridge.consumePendingApprovalReviews.mockResolvedValue({ items: [] });
