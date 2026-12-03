@@ -4,12 +4,14 @@ import { getRemainingPaymentAmount, getSupportAmount, type LedgerEntry } from '.
 import { type AnyPolicyItemDefinition } from '../domain/policy';
 import { getPaymentAmountDisplay } from '../domain/paymentAmountDisplay';
 import { Sentences } from './Sentences';
+import { SwipeDeleteRow } from './SwipeDeleteRow';
 
 const won = (value: number) => `${value.toLocaleString('ko-KR')}원`;
 type PolicyDefinition = AnyPolicyItemDefinition;
-type Props = { entries: LedgerEntry[]; allEntries?: LedgerEntry[]; items: readonly PolicyDefinition[]; onResolveDuplicate?: (incomingId: string, existingId: string, same: boolean) => void; onClassify: (ids: string[], item: PolicyDefinition, saveRule: boolean) => void; onExclude: (ids: string[]) => boolean | void; onSupportAmountChange?: (id: string, amount: number) => void };
+type Props = { entries: LedgerEntry[]; allEntries?: LedgerEntry[]; items: readonly PolicyDefinition[]; onResolveDuplicate?: (incomingId: string, existingId: string, same: boolean) => void; onClassify: (ids: string[], item: PolicyDefinition, saveRule: boolean) => void; onExclude: (ids: string[]) => boolean | void; onSupportAmountChange?: (id: string, amount: number) => void; onDelete?: (entry: LedgerEntry) => void };
 
-export function UndecidedPanel({ entries, allEntries = entries, items, onResolveDuplicate, onClassify, onExclude, onSupportAmountChange }: Props) {
+export function UndecidedPanel({ entries, allEntries = entries, items, onResolveDuplicate, onClassify, onExclude, onSupportAmountChange, onDelete }: Props) {
+  const [openRowId, setOpenRowId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [expandedAmounts, setExpandedAmounts] = useState<string[]>([]);
   const [amountError, setAmountError] = useState<string | null>(null);
@@ -45,8 +47,7 @@ export function UndecidedPanel({ entries, allEntries = entries, items, onResolve
   return <section className="undecided-panel">
     <div className="undecided-bulk"><label><input type="checkbox" aria-label="분류 필요 결제 전체 선택" disabled={!selectable.length} checked={selectable.length > 0 && selected.length === selectable.length} onChange={(event) => setSelected(event.target.checked ? selectable.map((entry) => entry.id) : [])} /> 전체 선택</label><span>{selected.length}건 선택</span></div>
     <div className="undecided-list" aria-label="분류 필요 목록">
-      {entries.map((entry) => { const { isPortion, primaryAmount } = getPaymentAmountDisplay(entry); const date = entry.occurredAt.slice(0, 16).replace('T', ' '); return <div key={entry.id}>
-        <article className={`reclassify-card${isPortion ? ' reclassify-card--portion' : ''}${entry.duplicateCandidateIds?.length ? ' reclassify-card--duplicate' : ''}`}>
+      {entries.map((entry) => { const { isPortion, primaryAmount } = getPaymentAmountDisplay(entry); const date = entry.occurredAt.slice(0, 16).replace('T', ' '); const card = <article className={`reclassify-card${isPortion ? ' reclassify-card--portion' : ''}${entry.duplicateCandidateIds?.length ? ' reclassify-card--duplicate' : ''}`}>
           <label className="undecided-check"><input type="checkbox" aria-label={`${entry.merchant} 선택`} disabled={Boolean(entry.duplicateCandidateIds?.length)} checked={selected.includes(entry.id)} onChange={() => toggle(entry.id)} /></label>
           <div className="reclassify-card__merchant"><strong>{entry.merchant}</strong>{isPortion && <time>{date}</time>}</div>
           <div className="reclassify-card__meta">{!isPortion && <time>{date}</time>}{onSupportAmountChange && !entry.duplicateCandidateIds?.length ? <button type="button" className="support-amount-toggle" aria-label={`${entry.merchant} 지원금 반영 금액 수정`} aria-expanded={expandedAmounts.includes(entry.id)} aria-controls={expandedAmounts.includes(entry.id) ? `support-amount-${entry.id}` : undefined} onClick={() => setExpandedAmounts((current) => current.includes(entry.id) ? current.filter((id) => id !== entry.id) : [...current, entry.id])}><span>{isPortion && <em>지원금 </em>}{won(primaryAmount)}</span><PencilSimple aria-hidden="true" focusable="false" /></button> : <b>{isPortion && <em>지원금 </em>}{won(primaryAmount)}</b>}{isPortion && <small className="payment-original-amount">원결제 {won(entry.amount)}</small>}</div>
@@ -62,7 +63,9 @@ export function UndecidedPanel({ entries, allEntries = entries, items, onResolve
               }} /></label>
             </div>}
           </div>}
-        </article>
+        </article>;
+        return <div key={entry.id}>
+        {onDelete ? <SwipeDeleteRow label={entry.merchant} radius={12} open={openRowId === entry.id} onOpenChange={(open) => setOpenRowId(open ? entry.id : null)} onDelete={() => { setOpenRowId(null); onDelete(entry); }}>{card}</SwipeDeleteRow> : card}
         {entry.duplicateCandidateIds?.map((id) => { const existing = allEntries.find((candidate) => candidate.id === id); return existing && <section className="duplicate-review" key={id} aria-label={`${entry.merchant} 중복 확인`}><strong>같은 거래인가요?</strong><p>{existing.merchant} · {won(existing.amount)}<br />{existing.occurredAt.slice(0, 16).replace('T', ' ')} · {existing.status === 'undecided' ? '분류 필요' : '기존 결제'}{existing.category ? ` · ${items.find((candidate) => candidate.ledgerCategories.includes(existing.category!))?.label ?? existing.category}` : ''}</p><div><button type="button" onClick={() => onResolveDuplicate?.(entry.id, id, true)}>Yes</button><button type="button" onClick={() => onResolveDuplicate?.(entry.id, id, false)}>No</button></div></section>; })}
       </div>; })}
     </div>

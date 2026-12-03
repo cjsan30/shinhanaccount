@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createEmptyLedger, applyCancellation, applyPayment, cancelPayment, createInitialLedger, excludeUndecided, markAsUndecided, removeLedgerEntry, updateLedgerEntry, findCancellationCandidates, findSuspectedDuplicates, getAutoCancellationMatch, getHistoryEntries, getRecentEntries, getSummary, importBankTransactions, importCardTransactions, loadLedger, reclassifyUndecided, saveAsUndecided, saveLedger } from './ledger';
+import { createEmptyLedger, applyCancellation, applyPayment, cancelPayment, createInitialLedger, excludeUndecided, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, updateLedgerEntry, findCancellationCandidates, findSuspectedDuplicates, getAutoCancellationMatch, getHistoryEntries, getRecentEntries, getSummary, importBankTransactions, importCardTransactions, loadLedger, reclassifyUndecided, saveAsUndecided, saveLedger } from './ledger';
 import { classifyWithMerchantRules, createMerchantRule } from './merchantRules';
 import { POLICY_MAX_LIMITS, type BudgetKey } from './budget';
 import type { Ledger } from './ledger';
@@ -227,5 +227,28 @@ describe('card import classification', () => {
   it('leaves bank withdrawals as undecided candidates even when a rule matches', () => {
     const withdrawal = { source: 'bankCsv' as const, occurredAt: '2026-09-20T12:00:00+09:00', merchant: '테스트 카페 강남점', amount: 9000, transactionId: 't1', direction: 'withdrawal' as const, };
     expect(importBankTransactions(createEmptyLedger(), [withdrawal], '0000', '2026-09').ledger.entries[0].status).toBe('undecided');
+  });
+});
+
+describe('swipe delete with undo', () => {
+  const entry = (id: string, patch: Partial<Ledger['entries'][number]> = {}): Ledger['entries'][number] => ({ id, cardLast4: '1234', occurredAt: '2026-12-03T10:00:00+09:00', amount: 5000, merchant: `가맹점 ${id}`, status: 'undecided', ...patch });
+
+  it('restores a deleted entry at its place with its duplicate links', () => {
+    const ledger: Ledger = { ...createEmptyLedger(), entries: [entry('a'), entry('b'), entry('c', { duplicateCandidateIds: ['b'] })] };
+    const { ledger: removed, removed: undo } = removeLedgerEntryForUndo(ledger, 'b');
+    expect(removed.entries.map((item) => item.id)).toEqual(['a', 'c']);
+    expect(removed.entries[1].duplicateCandidateIds).toEqual([]);
+    const restored = restoreLedgerEntry(removed, undo!);
+    expect(restored.entries.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+    expect(restored.entries[2].duplicateCandidateIds).toEqual(['b']);
+  });
+
+  it('keeps changes made after the delete and never restores twice', () => {
+    const { ledger: removed, removed: undo } = removeLedgerEntryForUndo({ ...createEmptyLedger(), entries: [entry('a'), entry('b')] }, 'a');
+    const changed = { ...removed, entries: [...removed.entries, entry('new')] };
+    const restored = restoreLedgerEntry(changed, undo!);
+    expect(restored.entries.map((item) => item.id)).toEqual(['a', 'b', 'new']);
+    expect(restoreLedgerEntry(restored, undo!)).toBe(restored);
+    expect(removeLedgerEntryForUndo(restored, 'missing').removed).toBeNull();
   });
 });
