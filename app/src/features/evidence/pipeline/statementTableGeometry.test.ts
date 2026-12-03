@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectStatementTableGeometry, type PixelImage } from './statementTableGeometry';
+import { detectStatementTableGeometry, findStatementCell, type PixelImage } from './statementTableGeometry';
 
 /** A white canvas on which dark table rules can be drawn, like a rendered Shinhan PDF page. */
 function canvas(width: number, height: number) {
@@ -57,5 +57,24 @@ describe('statement table geometry', () => {
     page.vline(60, 200, 360);
     page.vline(1080, 200, 360);
     expect(detectStatementTableGeometry(page.image, 2, [180, 140])).toEqual({ left: 60, right: 1080, horizontalLines: [200, 280, 360] });
+  });
+});
+
+describe('statement cell lookup', () => {
+  /** Three columns between x 30-200-400-540, rows between y 100-140-180; digit strokes in the middle cell. */
+  function grid() {
+    const page = table();
+    page.vline(200, 100, 180);
+    page.vline(400, 100, 180);
+    for (const x of [240, 260, 280, 300]) page.vline(x, 112, 128); // the hidden number's own strokes
+    return page;
+  }
+
+  it('returns the inside of the cell that holds the point, ignoring the text strokes in it', () => {
+    expect(findStatementCell(grid().image, 270, 120, [100, 140, 180])).toEqual({ x: 201, y: 101, width: 199, height: 39 });
+  });
+
+  it('gives up when there is no rule below the point', () => {
+    expect(findStatementCell(grid().image, 270, 190, [100, 140, 180])).toBeUndefined();
   });
 });

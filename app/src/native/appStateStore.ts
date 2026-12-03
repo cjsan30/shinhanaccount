@@ -5,6 +5,7 @@ import { loadPolicyBook, POLICY_BOOK_STORAGE_KEY, POLICY_STORAGE_KEY, savePolicy
 import type { ReportEvidenceRecord } from '../domain/reportEvidence';
 import { createVerificationState } from '../domain/verification';
 import { loadEncryptedAppState, saveEncryptedAppState, type PersistedAppState } from './encryptedStore';
+import { LOCAL_STORAGE_KEYS } from '../domain/storageKeys';
 
 export type StateStoreDependencies = {
   native: boolean;
@@ -12,7 +13,7 @@ export type StateStoreDependencies = {
   saveEncrypted: (state: PersistedAppState) => Promise<boolean>;
 };
 
-export const REPORT_EVIDENCE_STORAGE_KEY = 'shinhanhae-report-evidence-v1';
+export const REPORT_EVIDENCE_STORAGE_KEY = LOCAL_STORAGE_KEYS.legacyReportEvidence.key;
 const sensitiveLegacyKeys = [LEDGER_STORAGE_KEY, POLICY_BOOK_STORAGE_KEY, POLICY_STORAGE_KEY, MERCHANT_RULES_STORAGE_KEY, REPORT_EVIDENCE_STORAGE_KEY] as const;
 
 export function loadLegacyAppState(storage: Storage, now = new Date()): PersistedAppState {
@@ -48,25 +49,27 @@ export async function initializeAppState(
   if (!dependencies.native) return { state: legacy, migrated: false };
 
   const hadLegacyState = sensitiveLegacyKeys.some((key) => storage.getItem(key) !== null);
+  // Opening the database first also runs its schema migrations (encryptedStore.ts).
   const encrypted = await dependencies.loadEncrypted();
-  if (hadLegacyState) {
-    // The previous release wrote localStorage synchronously and encrypted storage asynchronously.
-    // On a crash the local snapshot can therefore be newer, so migrate it before removing plaintext.
-    const saved = await dependencies.saveEncrypted(legacy);
-    if (!saved) throw new Error('암호화 저장소를 준비하지 못했습니다.');
-    const verified = await dependencies.loadEncrypted();
-    if (!verified) throw new Error('암호화 저장소 이전 결과를 확인하지 못했습니다.');
-    clearSensitiveLegacyState(storage);
-    return { state: verified, migrated: true };
-  }
+  // The previous release wrote localStorage synchronously and encrypted storage asynchronously.
+  // On a crash the local snapshot can therefore be newer, so migrate it before removing plaintext.
+  if (hadLegacyState) return { state: await moveLocalStateToEncrypted(storage, legacy, dependencies), migrated: true };
   if (encrypted) return { state: encrypted, migrated: false };
+  // First start: the empty (or web) state becomes the first encrypted copy.
+  return { state: await moveLocalStateToEncrypted(storage, legacy, dependencies), migrated: false };
+}
 
+/**
+ * Before the encrypted database (schema 1), state lived in plaintext localStorage.
+ * It is copied, read back to prove the copy, and only then removed.
+ */
+async function moveLocalStateToEncrypted(storage: Storage, legacy: PersistedAppState, dependencies: StateStoreDependencies) {
   const saved = await dependencies.saveEncrypted(legacy);
   if (!saved) throw new Error('암호화 저장소를 준비하지 못했습니다.');
   const verified = await dependencies.loadEncrypted();
   if (!verified) throw new Error('암호화 저장소 이전 결과를 확인하지 못했습니다.');
   clearSensitiveLegacyState(storage);
-  return { state: verified, migrated: false };
+  return verified;
 }
 
 export async function persistAppState(

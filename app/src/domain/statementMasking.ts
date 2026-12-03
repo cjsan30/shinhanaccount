@@ -44,7 +44,8 @@ export type MaskRect = { x: number; y: number; width: number; height: number };
 export type LabeledMaskRect = MaskRect & { label: string };
 export type CanvasSize = { width: number; height: number };
 /** A text run from the PDF page, positioned in PDF points (origin at the bottom). */
-export type PageTextItem = { str: string; x: number; y: number };
+/** A text run from pdf.js: start x, baseline y (PDF origin at the bottom) and, when known, its drawn width. */
+export type PageTextItem = { str: string; x: number; y: number; width?: number };
 
 /** Statement rows carry a Korean local date and an optional time. */
 export function statementRowOccurredAt(row: Pick<StatementRow, 'date' | 'time'>) {
@@ -104,9 +105,18 @@ export function planAccountNumberMasks(items: PageTextItem[], scale: number, can
   return items.filter((item) => /\d{10,}/.test(item.str)).map((item) => ({
     x: item.x * scale - 4,
     y: canvasHeight - item.y * scale - 18 * scale,
-    width: Math.max(95 * scale, item.str.length * 10 * scale),
+    // The measured width keeps the box on the number; the old estimate ran into the balance column.
+    width: item.width !== undefined && item.width > 0 ? item.width * scale + 8 : Math.max(95 * scale, item.str.length * 10 * scale),
     height: 22 * scale,
   }));
+}
+
+export const ACCOUNT_NUMBER_MASK_LABEL = '계좌번호 가림';
+
+/** True when the middle of `rect` already sits under one of `covers`, such as a hidden-row block. */
+export function isInsideAnyMask(rect: MaskRect, covers: MaskRect[]) {
+  const x = rect.x + rect.width / 2; const y = rect.y + rect.height / 2;
+  return covers.some((cover) => x >= cover.x && x <= cover.x + cover.width && y >= cover.y && y <= cover.y + cover.height);
 }
 
 /** Snaps a rectangle to whole pixels inside the canvas, never smaller than 1×1. */

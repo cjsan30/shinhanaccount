@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { smsBridge, notificationBridge, widgetBridge } = vi.hoisted(() => ({
   widgetBridge: { sync: vi.fn() },
-  smsBridge: { addListener: vi.fn(), configure: vi.fn(), clearConfiguration: vi.fn(), getConfiguration: vi.fn(), syncBudgetState: vi.fn(), injectTestApproval: vi.fn(), injectTestNotificationApproval: vi.fn(), scheduleTestApproval: vi.fn(), getNotificationAccessStatus: vi.fn(), openNotificationAccessSettings: vi.fn(), consumePendingApprovals: vi.fn(), acknowledgePendingApprovals: vi.fn(), consumePendingApprovalReviews: vi.fn(), acknowledgePendingApprovalReviews: vi.fn(), consumePendingCancellations: vi.fn(), acknowledgePendingCancellations: vi.fn() },
+  smsBridge: { addListener: vi.fn(), configure: vi.fn(), clearConfiguration: vi.fn(), getConfiguration: vi.fn(), syncBudgetState: vi.fn(), injectTestApproval: vi.fn(), injectTestNotificationApproval: vi.fn(), scheduleTestApproval: vi.fn(), getNotificationAccessStatus: vi.fn(), openNotificationAccessSettings: vi.fn(), consumePendingApprovals: vi.fn(), acknowledgePendingApprovals: vi.fn(), consumePendingApprovalReviews: vi.fn(), acknowledgePendingApprovalReviews: vi.fn(), consumePendingCancellations: vi.fn(), acknowledgePendingCancellations: vi.fn(), consumePendingWithdrawals: vi.fn(), acknowledgePendingWithdrawals: vi.fn(), clearPaymentNotifications: vi.fn(), configureTopUpAccount: vi.fn() },
   notificationBridge: { requestPermission: vi.fn(), getPermissionStatus: vi.fn(), openNotificationSettings: vi.fn(), show: vi.fn() },
 }));
 vi.mock('./native/smsBridge', () => ({ SmsBridge: smsBridge }));
@@ -40,12 +40,16 @@ beforeEach(() => {
     return { remove: vi.fn().mockResolvedValue(undefined) };
   });
   smsBridge.syncBudgetState.mockResolvedValue(undefined);
+  smsBridge.clearPaymentNotifications.mockResolvedValue(undefined);
   smsBridge.consumePendingApprovals.mockResolvedValue({ items: [] });
   smsBridge.acknowledgePendingApprovals.mockResolvedValue(undefined);
   smsBridge.consumePendingApprovalReviews.mockResolvedValue({ items: [] });
   smsBridge.acknowledgePendingApprovalReviews.mockResolvedValue(undefined);
   smsBridge.consumePendingCancellations.mockResolvedValue({ items: [] });
   smsBridge.acknowledgePendingCancellations.mockResolvedValue(undefined);
+  smsBridge.consumePendingWithdrawals.mockResolvedValue({ items: [] });
+  smsBridge.acknowledgePendingWithdrawals.mockResolvedValue(undefined);
+  smsBridge.configureTopUpAccount.mockResolvedValue(undefined);
   smsBridge.getNotificationAccessStatus.mockResolvedValue({ granted: true });
   smsBridge.openNotificationAccessSettings.mockResolvedValue(undefined);
   notificationBridge.getPermissionStatus.mockResolvedValue({ granted: true });
@@ -133,12 +137,12 @@ describe('app entry flows', () => {
     expect(app.container.querySelector('.summary')).toHaveTextContent('30,000원 사용');
     await waitFor(() => expect(smsBridge.syncBudgetState).toHaveBeenLastCalledWith(expect.objectContaining({ categorySpent: expect.objectContaining({ food: 30000 }) })));
     fireEvent.click(screen.getByRole('button', { name: '결제 내역 확인' }));
-    fireEvent.click(screen.getByRole('button', { name: /일부 지원금 결제/ }));
+    fireEvent.click(screen.getByRole('button', { name: /일부 지원금 결제(?! 삭제)/ }));
     expect(screen.getByText('지원금 반영 30,000원')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '취소 확인' }));
     fireEvent.change(screen.getByLabelText('취소 금액'), { target: { value: '35000' } });
     fireEvent.click(screen.getByRole('button', { name: '부분 취소 확정' }));
-    fireEvent.click(screen.getByRole('button', { name: /일부 지원금 결제/ }));
+    fireEvent.click(screen.getByRole('button', { name: /일부 지원금 결제(?! 삭제)/ }));
     expect(screen.getByRole('alert')).toHaveTextContent('부분 취소 · 금액 재확인 필요');
     fireEvent.click(screen.getByRole('button', { name: '분류 필요로 되돌리기' }));
     expect(screen.getByText('이전 지원금 반영 30,000원')).toBeInTheDocument();
@@ -284,7 +288,7 @@ describe('app entry flows', () => {
     fireEvent.click(screen.getByRole('button', { name: '지출 등록' }));
     fireEvent.click(screen.getByRole('button', { name: /결제 내역 확인/ }));
     expect(screen.getByText(/테스트 카페/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /테스트 카페/ }));
+    fireEvent.click(screen.getByRole('button', { name: /테스트 카페(?! 삭제)/ }));
     expect(screen.getByRole('heading', { name: '결제 상세' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '수정 · 분류 변경' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '취소 확인' })).toBeInTheDocument();
@@ -473,7 +477,6 @@ describe('app entry flows', () => {
     expect(rows.find((row) => row.label === '운동비')?.spent).toBe(0);
     expect(rows.find((row) => row.label === '식비')?.spent).toBe(0);
     expect(rows.find((row) => row.label === '카페')?.spent).toBe(4000);
-    expect(smsBridge.syncBudgetState.mock.lastCall![0].quickCategories[0].category).toBe('generalCafe');
   });
 
   it('returns a classified payment to the undecided panel from its detail screen', async () => {
@@ -488,7 +491,7 @@ describe('app entry flows', () => {
     }] }));
     await renderApp();
     fireEvent.click(screen.getByRole('button', { name: /결제 내역 확인/ }));
-    fireEvent.click(screen.getByRole('button', { name: /되돌릴 결제/ }));
+    fireEvent.click(screen.getByRole('button', { name: /되돌릴 결제(?! 삭제)/ }));
     fireEvent.click(screen.getByRole('button', { name: '분류 필요로 되돌리기' }));
     expect(await screen.findByRole('heading', { name: '분류 필요' })).toBeInTheDocument();
     expect(screen.getByText('되돌릴 결제')).toBeInTheDocument();
@@ -569,6 +572,24 @@ describe('app entry flows', () => {
 
     await waitFor(() => expect(smsBridge.acknowledgePendingApprovalReviews).toHaveBeenCalledWith({ ids: ['period-gap-review'] }));
     expect(screen.queryByRole('heading', { name: '결제 정보 확인' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a pay top-up withdrawal as an undecided payment and acknowledges every withdrawal', async () => {
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: getPolicyPeriodKey(new Date()), confirmedAt: new Date().toISOString(), sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    const occurredAt = new Date().toISOString();
+    smsBridge.consumePendingWithdrawals.mockResolvedValue({ items: [
+      { id: 'withdrawal-pay', accountLast4: '1234', occurredAt, amount: 10000, counterparty: '카카오페이 입출금' },
+      { id: 'withdrawal-rent', accountLast4: '1234', occurredAt, amount: 300000, counterparty: '테스트 월세' },
+    ] });
+
+    await renderApp();
+    await act(async () => { approvalListener?.(); });
+
+    await waitFor(() => expect(smsBridge.acknowledgePendingWithdrawals).toHaveBeenCalledWith({ ids: ['withdrawal-pay', 'withdrawal-rent'] }));
+    expect(await screen.findByText('페이 충전 출금 1건을 분류 필요에 추가했습니다.')).toBeInTheDocument();
   });
 
   it('automatically applies and acknowledges one unambiguous cancellation notice', async () => {

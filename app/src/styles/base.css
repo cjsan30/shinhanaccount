@@ -279,3 +279,20 @@ h1 {
   color: #dcebef;
   background: #172534;
 }
+
+.toast--action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.toast__action {
+  flex: none;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: #0b6b5c;
+  font-weight: 700;
+  text-decoration: underline;
+}

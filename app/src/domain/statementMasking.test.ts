@@ -5,6 +5,7 @@ import {
   gridLineAfter,
   gridLineBefore,
   groupStatementMaskBlocks,
+  isInsideAnyMask,
   isStatementPageFullyHidden,
   planAccountNumberMasks,
   planStatementRowMasks,
@@ -125,6 +126,17 @@ describe('account number masks', () => {
   it('covers digit runs of ten or more at the text position', () => {
     const masks = planAccountNumberMasks([{ str: '110123456789', x: 50, y: 200 }, { str: '2026-09-20', x: 10, y: 10 }, { str: '123456789', x: 10, y: 10 }], 2, 1000);
     expect(masks).toEqual([{ x: 96, y: 1000 - 400 - 36, width: 240, height: 44 }]);
+  });
+
+  it('uses the measured text width when pdf.js gives one, so the box stays off the next column', () => {
+    const [mask] = planAccountNumberMasks([{ str: '110123456789', x: 50, y: 200, width: 60 }], 2, 1000);
+    expect(mask.width).toBe(128);
+  });
+
+  it('knows when a number already sits under a hidden-row block', () => {
+    const block = { x: 0, y: 100, width: 500, height: 40 };
+    expect(isInsideAnyMask({ x: 200, y: 110, width: 80, height: 20 }, [block])).toBe(true);
+    expect(isInsideAnyMask({ x: 200, y: 150, width: 80, height: 20 }, [block])).toBe(false);
   });
 
   it('keeps a minimum width for short numbers', () => {
