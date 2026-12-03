@@ -49,7 +49,8 @@ import { SmsBridge, type NativeApproval, type NativeApprovalReview, type NativeC
 import { NotificationBridge } from './native/notificationBridge';
 import { WidgetBridge } from './native/widgetBridge';
 import type { BackupPayload } from './domain/backup';
-import { createEmptyAppState, initializeAppState, loadLegacyAppState, persistAppState } from './native/appStateStore';
+import { createEmptyAppState, initializeAppState, loadLegacyAppState } from './native/appStateStore';
+import { createAppRepository } from './native/appRepository';
 import { PAY_SERVICES, topUpEntries, type AccountWithdrawal } from './domain/payTopUp';
 import { AppHealth } from './native/appHealth';
 import { DashboardScreen } from './features/dashboard/DashboardScreen';
@@ -74,6 +75,7 @@ import { hasConfirmedAppInformation } from './domain/appInformation';
 import { loadInformationConfirmation, saveInformationConfirmation } from './native/appInformationPreference';
 import './styles/index.css';
 import { Sentences } from './components/Sentences';
+import { LOCAL_STORAGE_KEYS } from './domain/storageKeys';
 
 const EvidenceExport = lazy(() => import('./features/evidence/EvidenceExport').then((module) => ({ default: module.EvidenceExport })));
 const DataManagementPanel = lazy(() => import('./components/DataManagementPanel').then((module) => ({ default: module.DataManagementPanel })));
@@ -91,7 +93,7 @@ type ManualClassificationChoice = 'auto' | 'undecided' | string;
 const won = (value: number) => `${value.toLocaleString('ko-KR')}원`;
 const manualDateTimeValue = (date = new Date()) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 const categoryNames: Record<string, string> = { lodging: '주거비', food: '식비', education: '교육비', transport: '교통비', studyCafe: '스터디카페', generalCafe: '카페', readingRoom: '독서실' };
-const RECOVERY_DISMISSED_EVENT_KEY = 'shinhanhae-force-stop-recovery-dismissed-v1';
+const RECOVERY_DISMISSED_EVENT_KEY = LOCAL_STORAGE_KEYS.forceStopRecoveryDismissed.key;
 
 function classificationText(result: PaymentClassification) {
   if (result.status === 'excluded') return '제외 대상으로 분류';
@@ -154,6 +156,8 @@ function App() {
   const [importSafety, setImportSafety] = useState<ReturnType<typeof filterTransactionsForConfiguredCard> | null>(null);
   const [policyBook, setPolicyBook] = useState(initialState.policyBook);
   const policyBookRef = useRef(policyBook);
+  // Every save fills in what it did not change from these refs, the newest in-memory copy.
+  const repository = useMemo(() => createAppRepository(window.localStorage, () => ({ ledger: ledgerRef.current, policyBook: policyBookRef.current, merchantRules: merchantRulesRef.current, reportEvidence: reportEvidenceRef.current, verification: verificationRef.current })), []);
   const [storageReady, setStorageReady] = useState(!nativePlatform);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [forceStopRecovery, setForceStopRecovery] = useState(false);
@@ -208,8 +212,8 @@ function App() {
   }, [startupDate]);
   useEffect(() => {
     if (!storageReady) return;
-    void persistAppState(window.localStorage, { ledger, policyBook, merchantRules, reportEvidence, verification }).catch(() => setStorageError('변경 내용을 암호화 저장소에 저장하지 못했습니다.'));
-  }, [ledger, merchantRules, policyBook, reportEvidence, storageReady, verification]);
+    void repository.save({ ledger, policyBook, merchantRules, reportEvidence, verification }).catch(() => setStorageError('변경 내용을 암호화 저장소에 저장하지 못했습니다.'));
+  }, [ledger, merchantRules, policyBook, reportEvidence, repository, storageReady, verification]);
   useEffect(() => { merchantRulesRef.current = merchantRules; }, [merchantRules]);
   // Once per start: delete again any stored file whose deletion failed last time.
   const retriedRemovals = useRef(false);
@@ -369,13 +373,7 @@ function App() {
     // A statement row imported earlier absorbs its notice instead of adding a second entry.
     const topUpResult = reconcileImportedEntries(batch.ledger.entries, topUpEntries(withdrawalResult.items));
     const nextLedger = { ...batch.ledger, entries: topUpResult.entries };
-    await persistAppState(window.localStorage, {
-      ledger: nextLedger,
-      policyBook: policyBookRef.current,
-      merchantRules: merchantRulesRef.current,
-      reportEvidence: reportEvidenceRef.current,
-      verification: verificationRef.current,
-    });
+    await repository.save({ ledger: nextLedger });
     ledgerRef.current = nextLedger;
     setLedger(nextLedger);
     await acknowledgeApprovals(result.items);
@@ -397,7 +395,7 @@ function App() {
     batch.crossedAlerts.forEach((item) => { void sendBudgetAlerts(item.alerts, item.bucket, item.category); });
     if (topUpResult.imported) show(`페이 충전 출금 ${topUpResult.imported}건을 분류 필요에 추가했습니다.`);
     if (batch.appliedApprovals.length || batch.autoCancelled.length) show(`${batch.appliedApprovals.length}건의 승인 결제를 자동 반영했습니다.${batch.autoCancelled.length ? ` 취소 ${batch.autoCancelled.length}건도 반영했습니다.` : ''}`);
-  }, [periodScope, budgetLimits.resident, budgetLimits.studySpace, categoryLimits]);
+  }, [periodScope, budgetLimits.resident, budgetLimits.studySpace, categoryLimits, repository]);
   // Payments of a new period are stored before its plan exists; they count only after the deposit.
   useApprovalSync(activePolicy.confirmed || (policyBook.versions.length > 0 && policyBook.mode !== 'not-applicant'), processPendingApprovals);
   const completeOnboarding = async (
@@ -424,13 +422,7 @@ function App() {
       for (const approval of payload.pendingApprovals) nextLedger = saveAsUndecided(nextLedger, approval).ledger;
     }
     try {
-      await persistAppState(window.localStorage, {
-        ledger: nextLedger,
-        policyBook: confirmed,
-        merchantRules,
-        reportEvidence: reportEvidenceRef.current,
-        verification,
-      });
+      await repository.save({ ledger: nextLedger, policyBook: confirmed, merchantRules, verification });
       setCard(payload.cardLast4);
       setPolicyBook(confirmed);
       ledgerRef.current = nextLedger;
@@ -583,7 +575,7 @@ function App() {
     const nextBook = confirmPolicyForPeriod(previousBook, adjusted, current.periodKey);
     policyBookRef.current = nextBook;
     try {
-      await persistAppState(window.localStorage, { ledger: ledgerRef.current, policyBook: nextBook, merchantRules: merchantRulesRef.current, reportEvidence: reportEvidenceRef.current, verification: verificationRef.current });
+      await repository.save({ policyBook: nextBook });
     } catch {
       if (policyBookRef.current === nextBook) policyBookRef.current = previousBook;
       throw new Error('예산 조정을 기기에 저장하지 못했습니다. 다시 시도해 주세요.');
@@ -598,7 +590,7 @@ function App() {
     // concurrent persistence path to the new book before awaiting I/O.
     policyBookRef.current = nextBook;
     try {
-      await persistAppState(window.localStorage, { ledger: nextLedger, policyBook: nextBook, merchantRules: merchantRulesRef.current, reportEvidence: reportEvidenceRef.current, verification: verificationRef.current });
+      await repository.save({ ledger: nextLedger, policyBook: nextBook });
     } catch {
       if (policyBookRef.current === nextBook) policyBookRef.current = previousBook;
       show('계획표를 기기에 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도해 주세요.');
