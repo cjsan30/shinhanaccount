@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONArray
+import org.json.JSONObject
 
 class SmsApprovalParserTest {
     @Test
@@ -256,5 +258,45 @@ class SmsApprovalParserTest {
             "com.shinhan.sbanking",
             30_000L,
         ))
+    }
+
+    @Test
+    fun `reads a withdrawal notice of the registered top-up account`() {
+        val withdrawal = parseAccountWithdrawal("출금", "10,000원 테스트페이 입출금(1234)\n11.05 09:07", "1234", 2026)
+        assertEquals(AccountWithdrawal("1234", "2026-11-05T09:07:00+09:00", 10000, "테스트페이 입출금"), withdrawal)
+    }
+
+    @Test
+    fun `reads a withdrawal notice whose title is folded into the text`() {
+        val withdrawal = parseAccountWithdrawal(null, "출금 3,500원 테스트페이 입출금(1234) 11.25 19:46", "1234", 2026)
+        assertEquals(3500, withdrawal?.amount)
+        assertEquals("2026-11-25T19:46:00+09:00", withdrawal?.occurredAt)
+    }
+
+    @Test
+    fun `ignores deposits, other accounts and broken dates`() {
+        assertNull(parseAccountWithdrawal("입금", "10,000원 테스트페이 입출금(1234) 11.25 19:46", "1234", 2026))
+        assertNull(parseAccountWithdrawal("출금", "10,000원 테스트페이 입출금(9999) 11.25 19:46", "1234", 2026))
+        assertNull(parseAccountWithdrawal("출금", "10,000원 테스트페이 입출금(1234) 13.25 19:46", "1234", 2026))
+        assertNull(parseAccountWithdrawal("출금", "0원 테스트페이 입출금(1234) 11.25 19:46", "1234", 2026))
+        assertNull(parseAccountWithdrawal(null, "10,000원 테스트페이 입출금(1234) 11.25 19:46", "1234", 2026))
+    }
+
+    @Test
+    fun `names a pay top-up only from the synced pay list`() {
+        val services = JSONArray().put(JSONObject().put("name", "카카오페이").put("patterns", JSONArray().put("카카오페이").put("kakaopay")))
+        assertEquals("카카오페이 충전", payTopUpLabel("카카오페이 입출금", services))
+        assertEquals("카카오페이 충전", payTopUpLabel("KakaoPay", services))
+        assertNull(payTopUpLabel("테스트 부동산 월세", services))
+        assertNull(payTopUpLabel("카카오페이 입출금", JSONArray()))
+    }
+
+    @Test
+    fun `gives each payment its own notice id and title`() {
+        val first = paymentNotificationId("notification-a")
+        assertEquals(first, paymentNotificationId("notification-a"))
+        assertTrue(first != paymentNotificationId("notification-b"))
+        assertTrue(listOf("notification-a", "notification-b", "x").all { paymentNotificationId(it) in 100_000 until 900_000 })
+        assertEquals("GS25 5,000원 승인", approvalNotificationTitle(Approval("1234", "2026-12-03T10:00:00+09:00", 5000, "GS25")))
     }
 }
