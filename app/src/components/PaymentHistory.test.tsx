@@ -28,13 +28,19 @@ describe('payment history', () => {
     expect(open).toHaveBeenCalledWith(entries[10]);
   });
 
-  it('moves to the next page with a left swipe', () => {
-    const { container } = render(<PaymentHistory entries={entries} categoryNames={{ food: '식비' }} filterOptions={[{ key: 'food', label: '식비' }]} isEntryInActivePeriod={() => true} onOpen={() => undefined} />);
-    const history = container.querySelector('.payment-history');
-    expect(history).not.toBeNull();
-    fireEvent.touchStart(history!, { changedTouches: [{ clientX: 300 }] });
-    fireEvent.touchEnd(history!, { changedTouches: [{ clientX: 100 }] });
-    expect(screen.getByText('상호 10')).toBeInTheDocument();
+  it('shows delete behind a row pushed left instead of turning the page', () => {
+    const remove = vi.fn();
+    const open = vi.fn();
+    render(<PaymentHistory entries={entries} categoryNames={{ food: '식비' }} filterOptions={[{ key: 'food', label: '식비' }]} isEntryInActivePeriod={() => true} onOpen={open} onDelete={remove} />);
+    const row = screen.getByRole('button', { name: /^상호 0(?! 삭제)/ });
+    fireEvent.touchStart(row, { touches: [{ clientX: 300, clientY: 100 }] });
+    fireEvent.touchMove(row, { touches: [{ clientX: 180, clientY: 104 }] });
+    fireEvent.touchEnd(row, { changedTouches: [{ clientX: 180, clientY: 104 }] });
+    expect(screen.queryByText('상호 10')).not.toBeInTheDocument();
+    fireEvent.click(row);
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '상호 0 삭제' }));
+    expect(remove).toHaveBeenCalledWith(entries[0]);
   });
 
   it('filters by a detailed category and sorts by amount', () => {

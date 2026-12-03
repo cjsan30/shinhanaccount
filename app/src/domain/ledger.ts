@@ -5,6 +5,7 @@ import { isImportable, type ImportedCardTransaction } from './shinhanImport';
 import type { ImportedBankTransaction } from './shinhanBankImport';
 import type { StoredEvidence } from '../native/evidenceVault';
 import { reconcileImportedEntries, transactionOrigins, type TransactionOrigin } from './importReconciliation';
+import { LOCAL_STORAGE_KEYS } from './storageKeys';
 
 export type LedgerStatus = 'classified' | 'excluded' | 'undecided' | 'cancelled';
 // Keep original transaction amounts separate from subsidy amounts.
@@ -22,7 +23,7 @@ const initialEntries: LedgerEntry[] = [
   { id: 'seed-cafe', cardLast4: '', occurredAt: '2026-07-20T00:00:00+09:00', amount: 77700, merchant: '기존 일반카페', status: 'classified', bucket: 'studySpace', category: 'generalCafe' },
 ];
 
-export const LEDGER_STORAGE_KEY = 'shinhanhae-ledger-v1';
+export const LEDGER_STORAGE_KEY = LOCAL_STORAGE_KEYS.legacyLedger.key;
 export function createInitialLedger(): Ledger { return { entries: initialEntries.map((entry) => ({ ...entry, source: 'demo' })), alertThresholds: [50, 80] }; }
 export function createEmptyLedger(): Ledger { return { entries: [], alertThresholds: [50, 80] }; }
 export function getEntryPeriodKey(entry: Pick<LedgerEntry, 'occurredAt' | 'periodKey'>, period?: PolicyPeriod) { return getPolicyPeriodKey(new Date(entry.occurredAt), period); }
@@ -154,6 +155,21 @@ export function excludeUndecided(ledger: Ledger, entryIds: string[]): Ledger {
 }
 export function removeLedgerEntry(ledger: Ledger, entryId: string): Ledger {
   return { ...ledger, entries: ledger.entries.filter((entry) => entry.id !== entryId).map((entry) => ({ ...entry, duplicateCandidateIds: entry.duplicateCandidateIds?.filter((id) => id !== entryId) })) };
+}
+/** What a swipe delete needs to put an entry back exactly where it was. */
+export type RemovedLedgerEntry = { entry: LedgerEntry; index: number; candidateOf: string[] };
+export function removeLedgerEntryForUndo(ledger: Ledger, entryId: string): { ledger: Ledger; removed: RemovedLedgerEntry | null } {
+  const index = ledger.entries.findIndex((entry) => entry.id === entryId);
+  if (index < 0) return { ledger, removed: null };
+  const candidateOf = ledger.entries.filter((entry) => entry.duplicateCandidateIds?.includes(entryId)).map((entry) => entry.id);
+  return { ledger: removeLedgerEntry(ledger, entryId), removed: { entry: ledger.entries[index], index, candidateOf } };
+}
+/** Puts a removed entry back into the current ledger; changes made since the delete are kept. */
+export function restoreLedgerEntry(ledger: Ledger, removed: RemovedLedgerEntry): Ledger {
+  if (ledger.entries.some((entry) => entry.id === removed.entry.id)) return ledger;
+  const entries = ledger.entries.map((entry) => removed.candidateOf.includes(entry.id) && !entry.duplicateCandidateIds?.includes(removed.entry.id) ? { ...entry, duplicateCandidateIds: [...(entry.duplicateCandidateIds ?? []), removed.entry.id] } : entry);
+  entries.splice(Math.min(removed.index, entries.length), 0, removed.entry);
+  return { ...ledger, entries };
 }
 export function cancelPayment(ledger: Ledger, entryId: string, cancelledAt: string): Ledger {
   const entry = ledger.entries.find((candidate) => candidate.id === entryId);

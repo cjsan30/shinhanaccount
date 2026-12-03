@@ -7,7 +7,7 @@ import { BottomSheet } from './components/BottomSheet';
 import { Toast } from './components/Toast';
 import { previousPanel, type Panel } from './domain/navigation';
 import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodRange, type BudgetKey } from './domain/budget';
-import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
+import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
 import { useApprovalSync } from './features/payments/useApprovalSync';
@@ -49,7 +49,9 @@ import { SmsBridge, type NativeApproval, type NativeApprovalReview, type NativeC
 import { NotificationBridge } from './native/notificationBridge';
 import { WidgetBridge } from './native/widgetBridge';
 import type { BackupPayload } from './domain/backup';
-import { createEmptyAppState, initializeAppState, loadLegacyAppState, persistAppState } from './native/appStateStore';
+import { createEmptyAppState, initializeAppState, loadLegacyAppState } from './native/appStateStore';
+import { createAppRepository } from './native/appRepository';
+import { PAY_SERVICES, topUpEntries, type AccountWithdrawal } from './domain/payTopUp';
 import { AppHealth } from './native/appHealth';
 import { DashboardScreen } from './features/dashboard/DashboardScreen';
 import { PaymentHistory } from './components/PaymentHistory';
@@ -67,12 +69,13 @@ import { AccessibilitySettings } from './components/AccessibilitySettings';
 import { createVerificationState, type VerificationState } from './domain/verification';
 import { SpotlightGuide } from './components/SpotlightGuide';
 import { APP_GUIDE_STEPS } from './components/appGuideSteps';
-import { resolveImportDuplicate } from './domain/importReconciliation';
+import { reconcileImportedEntries, resolveImportDuplicate } from './domain/importReconciliation';
 import { AppInformationContent, AppInformationNotice } from './components/AppInformation';
 import { hasConfirmedAppInformation } from './domain/appInformation';
 import { loadInformationConfirmation, saveInformationConfirmation } from './native/appInformationPreference';
 import './styles/index.css';
 import { Sentences } from './components/Sentences';
+import { LOCAL_STORAGE_KEYS } from './domain/storageKeys';
 
 const EvidenceExport = lazy(() => import('./features/evidence/EvidenceExport').then((module) => ({ default: module.EvidenceExport })));
 const DataManagementPanel = lazy(() => import('./components/DataManagementPanel').then((module) => ({ default: module.DataManagementPanel })));
@@ -90,7 +93,7 @@ type ManualClassificationChoice = 'auto' | 'undecided' | string;
 const won = (value: number) => `${value.toLocaleString('ko-KR')}원`;
 const manualDateTimeValue = (date = new Date()) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 const categoryNames: Record<string, string> = { lodging: '주거비', food: '식비', education: '교육비', transport: '교통비', studyCafe: '스터디카페', generalCafe: '카페', readingRoom: '독서실' };
-const RECOVERY_DISMISSED_EVENT_KEY = 'shinhanhae-force-stop-recovery-dismissed-v1';
+const RECOVERY_DISMISSED_EVENT_KEY = LOCAL_STORAGE_KEYS.forceStopRecoveryDismissed.key;
 
 function classificationText(result: PaymentClassification) {
   if (result.status === 'excluded') return '제외 대상으로 분류';
@@ -153,6 +156,8 @@ function App() {
   const [importSafety, setImportSafety] = useState<ReturnType<typeof filterTransactionsForConfiguredCard> | null>(null);
   const [policyBook, setPolicyBook] = useState(initialState.policyBook);
   const policyBookRef = useRef(policyBook);
+  // Every save fills in what it did not change from these refs, the newest in-memory copy.
+  const repository = useMemo(() => createAppRepository(window.localStorage, () => ({ ledger: ledgerRef.current, policyBook: policyBookRef.current, merchantRules: merchantRulesRef.current, reportEvidence: reportEvidenceRef.current, verification: verificationRef.current })), []);
   const [storageReady, setStorageReady] = useState(!nativePlatform);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [forceStopRecovery, setForceStopRecovery] = useState(false);
@@ -207,8 +212,8 @@ function App() {
   }, [startupDate]);
   useEffect(() => {
     if (!storageReady) return;
-    void persistAppState(window.localStorage, { ledger, policyBook, merchantRules, reportEvidence, verification }).catch(() => setStorageError('변경 내용을 암호화 저장소에 저장하지 못했습니다.'));
-  }, [ledger, merchantRules, policyBook, reportEvidence, storageReady, verification]);
+    void repository.save({ ledger, policyBook, merchantRules, reportEvidence, verification }).catch(() => setStorageError('변경 내용을 암호화 저장소에 저장하지 못했습니다.'));
+  }, [ledger, merchantRules, policyBook, reportEvidence, repository, storageReady, verification]);
   useEffect(() => { merchantRulesRef.current = merchantRules; }, [merchantRules]);
   // Once per start: delete again any stored file whose deletion failed last time.
   const retriedRemovals = useRef(false);
@@ -249,7 +254,10 @@ function App() {
     if (!nativePlatform) return;
     void refreshNotificationStates();
     let handle: { remove: () => Promise<void> } | null = null;
-    void CapacitorApp.addListener('appStateChange', ({ isActive }) => { if (isActive) void refreshNotificationStates(); })
+    // Payment notices have done their job once the person is looking at the app (decision 2026-12-03).
+    const clearNotices = () => { void SmsBridge.clearPaymentNotifications().catch(() => undefined); };
+    clearNotices();
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => { if (isActive) { void refreshNotificationStates(); clearNotices(); } })
       .then((listener) => { handle = listener; })
       .catch(() => undefined);
     return () => { if (handle) void handle.remove(); };
@@ -277,6 +285,7 @@ function App() {
       if (/^\d{4}$/.test(configuration.cardLast4)) {
         setCard(configuration.cardLast4);
       }
+      if (/^\d{4}$/.test(configuration.topUpAccountLast4 ?? '')) setTopUpAccount(configuration.topUpAccountLast4 ?? '');
     }).catch(() => undefined);
   }, [nativePlatform]);
   const approvalQueueId = (approval: NativeApproval) => approval.id ?? `${approval.cardLast4}|${approval.occurredAt}|${approval.amount}|${approval.merchant}`;
@@ -326,7 +335,7 @@ function App() {
   const widgetDetailRows = useMemo(() => itemUsage.map(({ item, spent, count }) => ({ label: item.label, limit: getCategoryLimit(policy, item.ledgerCategories[0]), spent, count })).filter((item) => item.limit > 0).sort((left, right) => right.count - left.count || right.spent - left.spent || right.limit - left.limit).slice(0, 7).map(({ label, limit, spent }) => ({ label, limit, spent })), [itemUsage, policy]);
   const nativeRules = useMemo(() => buildNativeRuleSnapshot(merchantRules, allPolicyItems), [merchantRules, allPolicyItems]);
   useEffect(() => {
-    void SmsBridge.syncBudgetState({ categoryLimits, categorySpent, alertCategories, thresholds: ledger.alertThresholds, periodKey: activePolicy.periodKey, ...getNativeAlertRange(activePolicy.periodKey, policy.period), quickCategories, rules: nativeRules }).catch(() => undefined);
+    void SmsBridge.syncBudgetState({ categoryLimits, categorySpent, alertCategories, thresholds: ledger.alertThresholds, periodKey: activePolicy.periodKey, ...getNativeAlertRange(activePolicy.periodKey, policy.period), quickCategories, rules: nativeRules, payServices: PAY_SERVICES }).catch(() => undefined);
   }, [policy.period, activePolicy.periodKey, alertCategories, categoryLimits, categorySpent, ledger.alertThresholds, quickCategories, nativeRules]);
 
   useEffect(() => {
@@ -346,12 +355,13 @@ function App() {
   // The Android queue is read first and acknowledged only after the web ledger is persisted.
   const processPendingApprovals = useCallback(async (isDisposed: () => boolean) => {
     const result = await SmsBridge.consumePendingApprovals();
-    const [reviewResult, cancellationResult] = await Promise.all([
+    const [reviewResult, cancellationResult, withdrawalResult] = await Promise.all([
       SmsBridge.consumePendingApprovalReviews().catch(() => ({ items: [] as NativeApprovalReview[] })),
       SmsBridge.consumePendingCancellations().catch(() => ({ items: [] as NativeCancellation[] })),
+      SmsBridge.consumePendingWithdrawals().catch(() => ({ items: [] as AccountWithdrawal[] })),
     ]);
     if (isDisposed()) return;
-    if (!result.items.length && !reviewResult.items.length && !cancellationResult.items.length) return;
+    if (!result.items.length && !reviewResult.items.length && !cancellationResult.items.length && !withdrawalResult.items.length) return;
     const batch = applyApprovalBatch({
       ledger: ledgerRef.current,
       approvals: result.items,
@@ -362,16 +372,15 @@ function App() {
       categoryLimits,
       classify: (merchant) => classifyWithMerchantRules(merchant, merchantRulesRef.current),
     });
-    await persistAppState(window.localStorage, {
-      ledger: batch.ledger,
-      policyBook: policyBookRef.current,
-      merchantRules: merchantRulesRef.current,
-      reportEvidence: reportEvidenceRef.current,
-      verification: verificationRef.current,
-    });
-    ledgerRef.current = batch.ledger;
-    setLedger(batch.ledger);
+    // Pay top-ups join as undecided payments; other withdrawals are only acknowledged.
+    // A statement row imported earlier absorbs its notice instead of adding a second entry.
+    const topUpResult = reconcileImportedEntries(batch.ledger.entries, topUpEntries(withdrawalResult.items));
+    const nextLedger = { ...batch.ledger, entries: topUpResult.entries };
+    await repository.save({ ledger: nextLedger });
+    ledgerRef.current = nextLedger;
+    setLedger(nextLedger);
     await acknowledgeApprovals(result.items);
+    if (withdrawalResult.items.length) await SmsBridge.acknowledgePendingWithdrawals({ ids: withdrawalResult.items.map((item) => item.id) }).catch(() => undefined);
     if (batch.skippedReviewIds.length) await SmsBridge.acknowledgePendingApprovalReviews({ ids: batch.skippedReviewIds });
     if (batch.autoCancelled.length) await SmsBridge.acknowledgePendingCancellations({ ids: batch.autoCancelled.map((item) => item.id ?? '') });
     if (batch.reviews.length) {
@@ -387,8 +396,10 @@ function App() {
       if (!reviewResult.items.length) setPanel('cancel-review');
     }
     batch.crossedAlerts.forEach((item) => { void sendBudgetAlerts(item.alerts, item.bucket, item.category); });
+    if (document.visibilityState === 'visible') void SmsBridge.clearPaymentNotifications().catch(() => undefined);
+    if (topUpResult.imported) show(`페이 충전 출금 ${topUpResult.imported}건을 분류 필요에 추가했습니다.`);
     if (batch.appliedApprovals.length || batch.autoCancelled.length) show(`${batch.appliedApprovals.length}건의 승인 결제를 자동 반영했습니다.${batch.autoCancelled.length ? ` 취소 ${batch.autoCancelled.length}건도 반영했습니다.` : ''}`);
-  }, [periodScope, budgetLimits.resident, budgetLimits.studySpace, categoryLimits]);
+  }, [periodScope, budgetLimits.resident, budgetLimits.studySpace, categoryLimits, repository]);
   // Payments of a new period are stored before its plan exists; they count only after the deposit.
   useApprovalSync(activePolicy.confirmed || (policyBook.versions.length > 0 && policyBook.mode !== 'not-applicant'), processPendingApprovals);
   const completeOnboarding = async (
@@ -415,13 +426,7 @@ function App() {
       for (const approval of payload.pendingApprovals) nextLedger = saveAsUndecided(nextLedger, approval).ledger;
     }
     try {
-      await persistAppState(window.localStorage, {
-        ledger: nextLedger,
-        policyBook: confirmed,
-        merchantRules,
-        reportEvidence: reportEvidenceRef.current,
-        verification,
-      });
+      await repository.save({ ledger: nextLedger, policyBook: confirmed, merchantRules, verification });
       setCard(payload.cardLast4);
       setPolicyBook(confirmed);
       ledgerRef.current = nextLedger;
@@ -461,6 +466,12 @@ function App() {
     const target = category ? getCategoryLabel(category) : (bucket === 'resident' ? '정주비' : '학습공간비');
     try { await NotificationBridge.show({ title: '지원금 사용 경고', body: `${target} 잔액이 ${alerts.map((value) => `${100 - value}%`).join(', ')} 남았습니다.` }); }
     catch { show('경고 기준에 도달했습니다. 알림 권한을 확인해 주세요.'); }
+  };
+  const [topUpAccount, setTopUpAccount] = useState('');
+  const changeTopUpAccount = (rawValue: string) => {
+    const value = rawValue.replace(/\D/g, '').slice(0, 4);
+    setTopUpAccount(value);
+    if (value.length === 4 || value.length === 0) void SmsBridge.configureTopUpAccount({ accountLast4: value }).catch(() => undefined);
   };
   const changeCard = (rawValue: string) => {
     const value = rawValue.replace(/\D/g, '');
@@ -568,7 +579,7 @@ function App() {
     const nextBook = confirmPolicyForPeriod(previousBook, adjusted, current.periodKey);
     policyBookRef.current = nextBook;
     try {
-      await persistAppState(window.localStorage, { ledger: ledgerRef.current, policyBook: nextBook, merchantRules: merchantRulesRef.current, reportEvidence: reportEvidenceRef.current, verification: verificationRef.current });
+      await repository.save({ policyBook: nextBook });
     } catch {
       if (policyBookRef.current === nextBook) policyBookRef.current = previousBook;
       throw new Error('예산 조정을 기기에 저장하지 못했습니다. 다시 시도해 주세요.');
@@ -583,7 +594,7 @@ function App() {
     // concurrent persistence path to the new book before awaiting I/O.
     policyBookRef.current = nextBook;
     try {
-      await persistAppState(window.localStorage, { ledger: nextLedger, policyBook: nextBook, merchantRules: merchantRulesRef.current, reportEvidence: reportEvidenceRef.current, verification: verificationRef.current });
+      await repository.save({ ledger: nextLedger, policyBook: nextBook });
     } catch {
       if (policyBookRef.current === nextBook) policyBookRef.current = previousBook;
       show('계획표를 기기에 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도해 주세요.');
@@ -717,6 +728,27 @@ function App() {
     try { setLedger(updateLedgerEntry(ledger, editTarget.id, { merchant, amount, occurredAt, bucket, category, memo })); setPanel('recent'); show('결제 내역을 수정했습니다.'); }
     catch { show('결제일시, 상호명, 금액을 확인해 주세요.'); }
   };
+  // Decision 2026-12-03: a swipe delete removes the payment at once and offers undo for a few seconds.
+  const [deletedForUndo, setDeletedForUndo] = useState<RemovedLedgerEntry | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+  const deleteFromList = (entry: LedgerEntry) => {
+    const result = removeLedgerEntryForUndo(ledgerRef.current, entry.id);
+    if (!result.removed) return;
+    ledgerRef.current = result.ledger;
+    setLedger(result.ledger);
+    setDeletedForUndo(result.removed);
+    window.clearTimeout(undoTimer.current);
+    undoTimer.current = window.setTimeout(() => setDeletedForUndo(null), 5000);
+  };
+  const undoDelete = () => {
+    if (!deletedForUndo) return;
+    window.clearTimeout(undoTimer.current);
+    const restored = restoreLedgerEntry(ledgerRef.current, deletedForUndo);
+    ledgerRef.current = restored;
+    setLedger(restored);
+    setDeletedForUndo(null);
+    show('결제 내역을 되돌렸습니다.');
+  };
   const confirmDelete = () => { if (!deleteTarget) return; setLedger(removeLedgerEntry(ledger, deleteTarget.id)); setDetailTargetId(null); setPanel('recent'); show('결제 내역을 삭제했습니다.'); };
   const confirmCancellation = () => {
     if (!cancellationTarget) return;
@@ -769,8 +801,8 @@ function App() {
   let content: ReactNode;
   if (panel === 'resident') content = <Table rows={rowsFor('resident')} />;
   else if (panel === 'study') content = <Table rows={rowsFor('studySpace')} />;
-  else if (panel === 'undecided') content = <><ImportMergeSummary summary={latestImportSummary} entries={ledger.entries} onUndo={undoImportLedger ? undoLatestImport : undefined} /><p className="undecided-summary">분류 필요 {undecidedCount}건 · 분류 전에는 예산과 경고에 반영되지 않습니다.</p><UndecidedPanel entries={currentUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} />{previousUndecided.length > 0 && <details className="previous-undecided"><summary>이전 기간 분류 필요 {previousUndecided.length}건</summary><UndecidedPanel entries={previousUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} /></details>}</>;
-  else if (panel === 'recent') content = <PaymentHistory view={historyView} onViewChange={setHistoryView} entries={recent} categoryNames={{ ...categoryNames, ...Object.fromEntries((policy.customItems ?? []).map((item) => [`custom:${item.id}`, item.label])) }} filterOptions={allPolicyItems.map((item) => ({ key: item.ledgerCategories[0], label: item.label }))} isEntryInActivePeriod={(entry) => isInPeriodScope(entry, periodScope)} displayMerchant={(entry) => getMerchantAlias(entry.merchant, merchantRules) || entry.merchant} isSuspectedDuplicate={(entry) => findSuspectedDuplicates(ledger, entry, entry.id).length > 0} onOpen={beginDetail} />;
+  else if (panel === 'undecided') content = <><ImportMergeSummary summary={latestImportSummary} entries={ledger.entries} onUndo={undoImportLedger ? undoLatestImport : undefined} /><p className="undecided-summary">분류 필요 {undecidedCount}건 · 분류 전에는 예산과 경고에 반영되지 않습니다.</p><UndecidedPanel onDelete={deleteFromList} entries={currentUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} />{previousUndecided.length > 0 && <details className="previous-undecided"><summary>이전 기간 분류 필요 {previousUndecided.length}건</summary><UndecidedPanel entries={previousUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} /></details>}</>;
+  else if (panel === 'recent') content = <PaymentHistory onDelete={deleteFromList} view={historyView} onViewChange={setHistoryView} entries={recent} categoryNames={{ ...categoryNames, ...Object.fromEntries((policy.customItems ?? []).map((item) => [`custom:${item.id}`, item.label])) }} filterOptions={allPolicyItems.map((item) => ({ key: item.ledgerCategories[0], label: item.label }))} isEntryInActivePeriod={(entry) => isInPeriodScope(entry, periodScope)} displayMerchant={(entry) => getMerchantAlias(entry.merchant, merchantRules) || entry.merchant} isSuspectedDuplicate={(entry) => findSuspectedDuplicates(ledger, entry, entry.id).length > 0} onOpen={beginDetail} />;
   else if (panel === 'detail') content = <PaymentDetail entry={detailTarget} merchantAlias={detailTarget ? getMerchantAlias(detailTarget.merchant, merchantRules) : undefined} categoryNames={categoryNames} inActivePeriod={detailTarget ? isInPeriodScope(detailTarget, periodScope) : true} hasSuspectedDuplicate={detailTarget ? findSuspectedDuplicates(ledger, detailTarget, detailTarget.id).length > 0 : false} onEdit={beginEdit} onMarkUndecided={(entry) => { setLedger(markAsUndecided(ledger, entry.id)); setDetailTargetId(null); setPanel('undecided'); show('분류 필요로 되돌렸습니다. 분류 전에는 예산과 경고에 반영되지 않습니다.'); }} onIncludeBeforeDeposit={(entry) => { const next = includeBeforeDepositPayment(ledger, entry.id); ledgerRef.current = next; setLedger(next); show(next.entries.find((item) => item.id === entry.id)?.status === 'classified' ? '이 결제를 예산에 포함했습니다.' : '분류 필요로 옮겼습니다. 분류하면 예산에 반영됩니다.'); }} onCancel={(entry) => { setCancellationTarget(entry); setCancellationAmount(String(getRemainingPaymentAmount(entry))); setPanel('cancel'); }} onDelete={(entry) => { setDeleteTarget(entry); setPanel('delete'); }} />;
   else if (panel === 'edit') content = <PaymentEdit entry={editTarget} onSave={saveEditedEntry} />;
   else if (panel === 'delete') content = <PaymentDelete entry={deleteTarget} onConfirm={confirmDelete} />;
@@ -782,7 +814,7 @@ function App() {
   else if (panel === 'settings') content = <SettingsHub onOpen={setPanel} feedbackBody={buildFeedbackBody} />;
   else if (panel === 'accessibility') content = <AccessibilitySettings preferences={accessibilityPreferences} onChange={setAccessibilityPreferences} />;
   else if (panel === 'information') content = <><AppInformationContent /><PrivacyNotice /></>;
-  else if (panel === 'operations') content = <OperationsSettings card={card} showCard={showCard} onToggleShowCard={() => setShowCard((current) => !current)} onCardChange={changeCard} paymentAlertsEnabled={paymentAlertsEnabled} budgetAlertsEnabled={budgetAlertsEnabled} onTogglePaymentAlerts={() => void togglePaymentNotifications()} onToggleBudgetAlerts={() => void toggleBudgetNotifications()} thresholds={[first, second]} onThresholdChange={updateAlertThreshold} />;
+  else if (panel === 'operations') content = <OperationsSettings card={card} showCard={showCard} onToggleShowCard={() => setShowCard((current) => !current)} onCardChange={changeCard} account={topUpAccount} onAccountChange={changeTopUpAccount} paymentAlertsEnabled={paymentAlertsEnabled} budgetAlertsEnabled={budgetAlertsEnabled} onTogglePaymentAlerts={() => void togglePaymentNotifications()} onToggleBudgetAlerts={() => void toggleBudgetNotifications()} thresholds={[first, second]} onThresholdChange={updateAlertThreshold} />;
   else if (panel === 'verification' && VerificationPanel) content = <VerificationPanel storageReady={storageReady} storageError={Boolean(storageError)} policyBook={policyBook} ledger={ledger} evidence={reportEvidence} value={verification} onChange={setVerification} notify={show} />;
   else if (panel === 'plan') content = planAdjusting
     ? <BudgetAdjustment policy={policy} spent={categorySpent} onApply={applyBudgetAdjustment} />
@@ -845,7 +877,7 @@ function App() {
     {panel && <BottomSheet initialScrollTop={panel === 'recent' ? historyScroll.current : 0} onScrollPosition={panel === 'recent' ? (top) => { historyScroll.current = top; } : undefined} title={title} titleAction={panel === 'evidence' ? <button className="evidence-help-trigger" type="button" onClick={() => setPdfHelpRequest((value) => value + 1)}>도움말</button> : undefined} onClose={close} onBack={previousPanel(panel) ? () => setPanel(previousPanel(panel)) : undefined}><Suspense fallback={<LoadingPanel />}>{content}</Suspense></BottomSheet>}
     {appGuideOpen && <SpotlightGuide title="앱 사용 도움말" steps={APP_GUIDE_STEPS} onClose={() => setAppGuideOpen(false)} />}
     {informationNoticeOpen && <AppInformationNotice onConfirm={() => { void confirmInformation(); }} error={informationError} saving={informationSaving} />}
-    <Toast message={toast} />
+    {deletedForUndo ? <Toast message="결제 내역을 삭제했습니다." action={{ label: '되돌리기', onClick: undoDelete }} /> : <Toast message={toast} />}
   </main>;
 }
 export default App;
