@@ -432,6 +432,25 @@ describe('app entry flows', () => {
     expect(screen.getByText(/테스트 카페/)).toBeInTheDocument();
   });
 
+  it('records a late notice of an ended period there and says so (error catalog E16)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-12T12:00:00+09:00'));
+    window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: '2026-09', confirmedAt: '2026-09-14T00:00:00+09:00', sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    smsBridge.consumePendingApprovals.mockResolvedValue({ items: [{
+      id: 'late-notice', cardLast4: '4321', occurredAt: '2026-10-10T23:30:00+09:00', amount: 5000, merchant: '지난 기간 결제', source: 'notification',
+    }] });
+
+    await renderApp();
+    await act(async () => { approvalListener?.(); });
+
+    await waitFor(() => expect(smsBridge.acknowledgePendingApprovals).toHaveBeenCalledWith({ ids: ['late-notice'] }));
+    expect(await screen.findByText('지난 기간 결제 1건을 지난 기간 내역에 기록했습니다.')).toBeInTheDocument();
+  });
+
   it('acknowledges but does not store an approval outside the confirmed policy period', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-12T12:00:00+09:00'));

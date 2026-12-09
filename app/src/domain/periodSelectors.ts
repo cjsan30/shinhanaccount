@@ -1,4 +1,4 @@
-import { compareOccurredAt, getPolicyPeriodKey, getPolicyPeriodRange, isDateInPolicyPeriod, type BudgetKey, type PolicyPeriod } from './budget';
+import { compareOccurredAt, getPolicyPeriodKey, getPolicyPeriodRange, isDateBeforePolicyPeriod, isDateInPolicyPeriod, type BudgetKey, type PolicyPeriod } from './budget';
 import { getCategorySpent, getSpent, getSupportAmount, isEntryInPolicyPeriod, type Ledger, type LedgerEntry } from './ledger';
 import type { AnyPolicyItemDefinition } from './policy';
 
@@ -22,6 +22,11 @@ export function isInPeriodScope(value: { occurredAt: string; includedBeforeDepos
  */
 export function isInPeriodBounds(value: { occurredAt: string }, scope: PeriodScope) {
   return isDateInPolicyPeriod(new Date(value.occurredAt), scope.periodKey);
+}
+
+/** Whether a record belongs to a period that ended before this one: a notice handled late. */
+export function isBeforePeriodBounds(value: { occurredAt: string }, scope: PeriodScope) {
+  return isDateBeforePolicyPeriod(new Date(value.occurredAt), scope.periodKey);
 }
 
 /** Queued records without a date are kept so the user can still review them. */
