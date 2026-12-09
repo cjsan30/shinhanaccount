@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { POLICY_ITEM_ALIASES, emptyPolicy } from './policy';
-import { POLICY_BOOK_STORAGE_KEY, POLICY_STORAGE_KEY, confirmPolicyForPeriod, createPolicyBook, getAlertTargets, getCategoryLabel, getCategoryLimit, getEffectivePolicy, getNextPolicyPeriodKey, getPolicyItems, getPolicyLimit, getPolicyVersion, loadPolicy, loadPolicyBook, parsePolicyText, savePolicy, savePolicyBook, validatePolicyAgainstProfile, getPlanIssueItems } from './policy';
+import { POLICY_BOOK_STORAGE_KEY, POLICY_STORAGE_KEY, confirmPolicyForPeriod, createPolicyBook, getAlertTargets, getCategoryLabel, getCategoryLimit, getEffectivePolicy, getEffectivePolicyForPeriod, getNextPolicyPeriodKey, getPolicyItems, getPolicyLimit, getPolicyVersion, loadPolicy, loadPolicyBook, parsePolicyText, savePolicy, savePolicyBook, validatePolicyAgainstProfile, getPlanIssueItems } from './policy';
 
 describe('policy text import', () => {
   it.each(Object.entries(POLICY_ITEM_ALIASES).flatMap(([item, aliases]) => aliases.map((alias) => ({ item, alias }))))('reads $alias only as $item', ({ item, alias }) => {
@@ -27,6 +27,13 @@ describe('policy text import', () => {
     const nextBook = confirmPolicyForPeriod(book, scheduled, getNextPolicyPeriodKey(now));
     expect(getEffectivePolicy(nextBook, now).policy.plans.housing).toBe(50000);
     expect(getEffectivePolicy(nextBook, new Date('2026-08-15T00:00:00+09:00')).policy.plans.housing).toBe(100000);
+  });
+
+  it('gives the same policy for a period key as for any date in that period', () => {
+    const now = new Date('2026-08-01T12:00:00+09:00');
+    const book = createPolicyBook({ ...parsePolicyText(''), plans: { housing: 50_000, food: 200_000, education: 0, transport: 250_000, studyCafe: 0, cafe: 200_000, readingRoom: 0 } }, now);
+    expect(getEffectivePolicyForPeriod(book, '2026-07')).toEqual(getEffectivePolicy(book, now));
+    expect(getEffectivePolicyForPeriod(book, '2026-08')).toEqual(getEffectivePolicy(book, new Date('2026-08-15T00:00:00+09:00')));
   });
 
   it('maps pasted rows by support item and ignores the user-defined usage name', () => {
