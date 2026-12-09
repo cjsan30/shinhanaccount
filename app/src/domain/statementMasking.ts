@@ -11,32 +11,20 @@ export type StatementMaskBlock = {
 };
 
 /**
- * Consecutive hidden rows are rendered as one clean block. Keeping this
- * calculation separate from canvas rendering makes it safe to preserve a
+ * Consecutive hidden rows with the same reason are rendered as one clean block;
+ * a new reason starts a new block so each box names a single reason. Keeping
+ * this calculation separate from canvas rendering makes it safe to preserve a
  * visible row between two excluded groups.
  */
 export function groupStatementMaskBlocks(rows: StatementRow[], hiddenReasons: ReadonlyMap<string, string>): StatementMaskBlock[] {
   const blocks: StatementMaskBlock[] = [];
-  let firstIndex = -1;
-  let labels: string[] = [];
-  const flush = (lastIndex: number) => {
-    if (firstIndex < 0) return;
-    const unique = [...new Set(labels)];
-    const label = unique.length === 1 ? unique[0] : `${unique.map((value) => value.replace(/ 내역 제외$/, '').replace(/ 내역$/, '').replace(/ 제외$/, '')).join(' · ')} 내역 제외`;
-    blocks.push({ firstIndex, lastIndex, label });
-    firstIndex = -1;
-    labels = [];
-  };
   rows.forEach((row, index) => {
     const reason = hiddenReasons.get(row.id);
-    if (reason) {
-      if (firstIndex < 0) firstIndex = index;
-      labels.push(reason);
-      return;
-    }
-    flush(index - 1);
+    if (!reason) return;
+    const last = blocks.at(-1);
+    if (last && last.lastIndex === index - 1 && last.label === reason) last.lastIndex = index;
+    else blocks.push({ firstIndex: index, lastIndex: index, label: reason });
   });
-  flush(rows.length - 1);
   return blocks;
 }
 
