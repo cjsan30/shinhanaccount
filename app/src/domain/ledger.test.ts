@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createEmptyLedger, applyCancellation, applyPayment, cancelPayment, createInitialLedger, excludeUndecided, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, updateLedgerEntry, findCancellationCandidates, findSuspectedDuplicates, getAutoCancellationMatch, getHistoryEntries, getRecentEntries, getSummary, importBankTransactions, importCardTransactions, loadLedger, reclassifyUndecided, saveAsUndecided, saveLedger } from './ledger';
+import { createEmptyLedger, applyCancellation, applyPayment, cancelPayment, createInitialLedger, excludeUndecided, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, setSupportAmount, updateLedgerEntry, findCancellationCandidates, findSuspectedDuplicates, getAutoCancellationMatch, getHistoryEntries, getRecentEntries, getSummary, importBankTransactions, importCardTransactions, loadLedger, reclassifyUndecided, saveAsUndecided, saveLedger } from './ledger';
 import { classifyWithMerchantRules, createMerchantRule } from './merchantRules';
 import { POLICY_MAX_LIMITS, type BudgetKey } from './budget';
 import type { Ledger } from './ledger';
@@ -116,6 +116,31 @@ describe('expense ledger', () => {
     const typed = saveAsUndecided({ ...createInitialLedger(), entries: [] }, { ...cafe5000, id: 'manual-typed', source: 'manual' });
     const edited = updateLedgerEntry(typed.ledger, 'manual-typed', { merchant: '직접 쓴 이름', amount: 5000, occurredAt: cafe5000.occurredAt, bucket: 'studySpace', category: 'generalCafe' });
     expect(edited.entries[0].importOrigins).toBeUndefined();
+  });
+  it('counts the new amount of a fully counted payment after its amount is raised', () => {
+    const saved = saveAsUndecided({ ...createInitialLedger(), entries: [] }, { ...cafe5000, id: 'raise-me', amount: 10000 });
+    const classified = reclassifyUndecided(saved.ledger, 'raise-me', { bucket: 'resident', category: 'food' }, POLICY_MAX_LIMITS).ledger;
+    const raised = updateLedgerEntry(classified, 'raise-me', { merchant: cafe5000.merchant, amount: 15000, occurredAt: cafe5000.occurredAt, bucket: 'resident', category: 'food' });
+    expect(getSummary(raised, 'resident', POLICY_MAX_LIMITS.resident).spent).toBe(15000);
+    expect(raised.entries[0].supportAmountReviewRequired).toBeFalsy();
+    const lowered = updateLedgerEntry(raised, 'raise-me', { merchant: cafe5000.merchant, amount: 8000, occurredAt: cafe5000.occurredAt, bucket: 'resident', category: 'food' });
+    expect(getSummary(lowered, 'resident', POLICY_MAX_LIMITS.resident).spent).toBe(8000);
+  });
+  it('keeps a partly counted amount and asks for a review when the payment amount changes', () => {
+    const saved = saveAsUndecided({ ...createInitialLedger(), entries: [] }, { ...cafe5000, id: 'part', amount: 50000 });
+    const partial = setSupportAmount(saved.ledger, 'part', 30000);
+    const classified = reclassifyUndecided(partial, 'part', { bucket: 'resident', category: 'food' }, POLICY_MAX_LIMITS).ledger;
+    const memoOnly = updateLedgerEntry(classified, 'part', { merchant: cafe5000.merchant, amount: 50000, occurredAt: cafe5000.occurredAt, bucket: 'resident', category: 'food', memo: '메모' });
+    expect(memoOnly.entries[0].supportAmountReviewRequired).toBeFalsy();
+    const raised = updateLedgerEntry(classified, 'part', { merchant: cafe5000.merchant, amount: 60000, occurredAt: cafe5000.occurredAt, bucket: 'resident', category: 'food' });
+    expect(raised.entries[0]).toMatchObject({ supportAmount: 30000, supportAmountReviewRequired: true, supportAmountReviewReason: 'amountChanged', previousSupportAmount: 30000 });
+    expect(getSummary(raised, 'resident', POLICY_MAX_LIMITS.resident).spent).toBe(30000);
+    const lowered = updateLedgerEntry(classified, 'part', { merchant: cafe5000.merchant, amount: 20000, occurredAt: cafe5000.occurredAt, bucket: 'resident', category: 'food' });
+    expect(getSummary(lowered, 'resident', POLICY_MAX_LIMITS.resident).spent).toBe(20000);
+    expect(lowered.entries[0].supportAmountReviewRequired).toBe(true);
+    const undecided = markAsUndecided(raised, 'part');
+    const reviewed = reclassifyUndecided(setSupportAmount(undecided, 'part', 40000), 'part', { bucket: 'resident', category: 'food' }, POLICY_MAX_LIMITS).ledger;
+    expect(reviewed.entries[0]).toMatchObject({ supportAmount: 40000, supportAmountReviewRequired: false, supportAmountReviewReason: undefined });
   });
   it('does not store imported transactions outside the selected policy period', () => {
     const transaction = { occurredAt: '2026-09-10T12:00:00+09:00', cardMasked: '432*', merchant: '테스트 카페', approvalNumber: '00001112', amount: 5000, paymentStatus: '승인', cancellationStatus: '' };

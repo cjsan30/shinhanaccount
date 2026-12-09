@@ -13,6 +13,11 @@ const detailProps = (patch: Partial<Parameters<typeof PaymentDetail>[0]> = {}) =
 });
 
 describe('payment detail', () => {
+  it('tells an amount change apart from a partial cancellation in the review notice', () => {
+    render(<PaymentDetail {...detailProps({ entry: entry({ supportAmount: 8000, supportAmountReviewRequired: true, supportAmountReviewReason: 'amountChanged' }) })} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('결제 금액 변경 · 금액 재확인 필요분류 필요로 되돌려 지원금 반영 금액과 분류를 다시 확인해 주세요.');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('부분 취소');
+  });
   it('shows the alias with the original merchant and the classification', () => {
     render(<PaymentDetail {...detailProps({ merchantAlias: '점심' })} />);
     expect(screen.getByText('점심')).toBeInTheDocument();
