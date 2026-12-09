@@ -54,10 +54,27 @@ describe('useApprovalSync', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     await act(async () => { nativeListener?.(); });
     expect(process).toHaveBeenCalledTimes(1);
+    // The event during the first run starts one more run when it ends; that one fails.
     await act(async () => { finish(); });
-    await act(async () => { nativeListener?.(); });
+    expect(process).toHaveBeenCalledTimes(2);
     await act(async () => { nativeListener?.(); });
     expect(process).toHaveBeenCalledTimes(3);
+  });
+
+  it('checks once more after a run when an approval arrived during it (error catalog E22)', async () => {
+    let finish: () => void = () => undefined;
+    const process = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }))
+      .mockResolvedValue(undefined);
+    renderHook(() => useApprovalSync(true, process));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { nativeListener?.(); });
+    await act(async () => { nativeListener?.(); });
+    expect(process).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(); });
+    expect(process).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(process).toHaveBeenCalledTimes(2);
   });
 
   it('tells a running check when it was superseded and cleans up on unmount', async () => {
