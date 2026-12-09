@@ -624,6 +624,22 @@ describe('EvidenceExport', () => {
     expect(screen.getByText(/입출금 1행 · 모자이크 0행/)).toBeInTheDocument();
   });
 
+  it('shows deposits and rows outside the period as locked, always-hidden rows', async () => {
+    const statementRows = [
+      { id: 'paid', date: '2026-09-20', time: '12:00:00', summary: '체크카드', withdrawal: 12000, deposit: 0, merchant: '개인 결제처' },
+      { id: 'in', date: '2026-09-21', time: '10:00:00', summary: '입금', withdrawal: 0, deposit: 700000, merchant: '지원금' },
+      { id: 'old', date: '2026-09-05', time: '11:00:00', summary: '체크카드', withdrawal: 9900, deposit: 0, merchant: '기간외상점' },
+    ];
+    const record = { id: 'statement-1', stored: { id: 'stored-1', fileName: 'statement.pdf', mimeType: 'application/pdf', size: 10, attachedAt: '2026-09-29T00:00:00+09:00' }, section: 'statement' as const, statementRows, excludedStatementRowIds: [], statementManualRowIds: [], order: 0 };
+    const { container } = render(<StatefulEvidenceExport initialEvidence={[record]} entries={registeredPayment} />);
+    fireEvent.click(await screen.findByText(/입출금 3행 · 모자이크 0행/));
+    const rows = [...container.querySelectorAll('.statement-redaction__row')];
+    const box = (index: number) => rows[index].querySelector('input') as HTMLInputElement;
+    expect(box(0)).not.toBeChecked(); expect(box(0)).toBeEnabled();
+    expect(box(1)).toBeChecked(); expect(box(1)).toBeDisabled(); expect(within(rows[1] as HTMLElement).getByText('입금 내역')).toBeInTheDocument();
+    expect(box(2)).toBeChecked(); expect(box(2)).toBeDisabled(); expect(within(rows[2] as HTMLElement).getByText('정책 기간 외')).toBeInTheDocument();
+  });
+
   it('blocks export when a bank PDF could not be converted into a maskable table', async () => {
     render(<EvidenceExport reportEvidence={[{ id: 'statement-1', stored: { id: 'stored-1', fileName: 'statement.pdf', mimeType: 'application/pdf', size: 10, attachedAt: '2026-09-29T00:00:00+09:00' }, section: 'statement', statementParseFailed: true, order: 0 }]} onReportEvidenceChange={vi.fn()} summary={summary} periodKey="2026-09" entries={[]} />);
     await screen.findByText('statement.pdf');

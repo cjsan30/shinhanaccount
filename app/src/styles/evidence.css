@@ -1241,3 +1241,7 @@
   font-style: normal;
   font-weight: 700;
 }
+
+.statement-redaction__row.is-fixed input {
+  opacity: 0.6;
+}
