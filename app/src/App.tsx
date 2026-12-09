@@ -6,7 +6,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { BottomSheet } from './components/BottomSheet';
 import { Toast } from './components/Toast';
 import { previousPanel, type Panel } from './domain/navigation';
-import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodRange, fromKoreaDateTimeInput, koreaDateTimeInput, type BudgetKey } from './domain/budget';
+import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodKey, getPolicyPeriodRange, fromKoreaDateTimeInput, koreaDateTimeInput, type BudgetKey } from './domain/budget';
 import { createImportUndo, undoImport, type ImportUndo } from './domain/importUndo';
 import { saveOnLatest } from './features/payments/saveOnLatest';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
@@ -32,6 +32,7 @@ import {
   confirmPolicyForPeriod,
   emptyPolicy,
   getEffectivePolicy,
+  getEffectivePolicyForPeriod,
   getCategoryLabel,
   getCategoryLimit,
   getAlertTargets,
@@ -167,7 +168,10 @@ function App() {
   const [forceStopRecoveryEventId, setForceStopRecoveryEventId] = useState('');
   const [paymentAlertsEnabled, setPaymentAlertsEnabled] = useState(false);
   const [budgetAlertsEnabled, setBudgetAlertsEnabled] = useState(false);
-  const activePolicy = getEffectivePolicy(policyBook, now);
+  // The policy changes only with the plan book or the period, not with every render or minute tick; a new
+  // object each time re-sent budget state and widget data and re-registered the approval listener (error catalog E12).
+  const nowPeriodKey = getPolicyPeriodKey(now);
+  const activePolicy = useMemo(() => getEffectivePolicyForPeriod(policyBook, nowPeriodKey), [policyBook, nowPeriodKey]);
   const policy = activePolicy.policy;
   const allPolicyItems = useMemo(() => getPolicyItems(policy), [policy]);
   const entryCategoryNames = useMemo(() => ({ ...categoryNames, ...Object.fromEntries((policy.customItems ?? []).map((item) => [`custom:${item.id}`, item.label])) }), [policy]);
