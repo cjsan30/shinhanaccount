@@ -100,6 +100,11 @@ export function getPeriodBounds(periodKey: string) {
   const endMonth = new Date(Date.UTC(year, month, 1));
   return { open: `${year}-${pad(month)}-${pad(PERIOD_OPEN_DAY)}`, end: `${endMonth.getUTCFullYear()}-${pad(endMonth.getUTCMonth() + 1)}-${pad(PERIOD_END_DAY)}` };
 }
+/** When a period's last day (the 10th) ends in Korea, as epoch milliseconds; 0 for an invalid key. */
+export function getPeriodEndsAt(periodKey: string) {
+  const { end } = getPeriodBounds(periodKey);
+  return end ? Date.parse(`${end}T00:00:00+09:00`) + 86_400_000 : 0;
+}
 /** Display range: starts on the deposit date once it is known. */
 export function getPolicyPeriodRange(periodKey: string, period?: PolicyPeriod) {
   const { open, end } = getPeriodBounds(periodKey);

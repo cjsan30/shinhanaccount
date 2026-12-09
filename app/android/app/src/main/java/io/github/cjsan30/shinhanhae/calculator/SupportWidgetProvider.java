@@ -1,5 +1,6 @@
 package io.github.cjsan30.shinhanhae.calculator;
 
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -29,9 +30,26 @@ public class SupportWidgetProvider extends AppWidgetProvider {
     private static final String INITIAL_WIDTH_PREFIX = "widget_initial_width_";
     private static final String INITIAL_HEIGHT_PREFIX = "widget_initial_height_";
 
+    private static final String ACTION_PERIOD_ENDED = "io.github.cjsan30.shinhanhae.calculator.WIDGET_PERIOD_ENDED";
+
     @Override public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
-        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) updateAll(context);
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction()) || ACTION_PERIOD_ENDED.equals(intent.getAction())) updateAll(context);
+    }
+
+    /** True once the snapshot's period has ended; its amounts belong to the previous period then (error catalog E21). */
+    static boolean isPeriodOver(long periodEndsAt, long now) {
+        return periodEndsAt > 0 && now >= periodEndsAt;
+    }
+
+    /** Redraws the widget when the period ends, so it does not wait for the app to be opened. Inexact: no alarm permission. */
+    static void scheduleRefreshAt(Context context, long periodEndsAt) {
+        if (periodEndsAt <= 0) return;
+        AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarms == null) return;
+        Intent intent = new Intent(context, SupportWidgetProvider.class).setAction(ACTION_PERIOD_ENDED);
+        PendingIntent pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        alarms.set(AlarmManager.RTC, periodEndsAt, pending);
     }
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
@@ -92,7 +110,8 @@ public class SupportWidgetProvider extends AppWidgetProvider {
         int studySpent = prefs.getInt("studySpent", 0);
         int undecided = prefs.getInt("undecidedCount", 0);
         RemoteViews views = new RemoteViews(context.getPackageName(), layout);
-        if (!ready) {
+        // After the period ends the widget shows what the app shows for a new period without a confirmed plan.
+        if (!ready || isPeriodOver(prefs.getLong("periodEndsAt", 0L), System.currentTimeMillis())) {
             views.setTextViewText(R.id.widget_title, POLICY_REQUIRED);
             views.setOnClickPendingIntent(R.id.widget_root, launchIntent(context));
             return views;
