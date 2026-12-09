@@ -111,6 +111,12 @@ export function getNativeAlertRange(periodKey: string, period?: PolicyPeriod) {
 }
 
 /** A payment counts only inside the bounds and, for the deposit's period, from the deposit on. */
+/** Whether a date falls before the period's 11th: it belongs to a period that has ended. */
+export function isDateBeforePolicyPeriod(date: Date, periodKey: string): boolean {
+  if (!Number.isFinite(date.getTime())) return false;
+  const { open } = getPeriodBounds(periodKey);
+  return Boolean(open) && koreaDate(date) < open;
+}
 export function isDateInPolicyPeriod(date: Date, periodKey?: string, period?: PolicyPeriod): boolean {
   if (!Number.isFinite(date.getTime())) return false;
   const key = periodKey ?? getPolicyPeriodKey(date, period);

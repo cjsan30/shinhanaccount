@@ -9,6 +9,7 @@ import {
   getNativeAlertRange,
   getPolicyPeriodKey,
   getPolicyPeriodRange,
+  isDateBeforePolicyPeriod,
   isDateInPolicyPeriod,
   normalizePolicyPeriod,
   roundUsagePercent,
@@ -43,6 +44,15 @@ describe('policy period', () => {
 
   it('uses December of the previous year before January 10th', () => {
     expect(getPolicyPeriodKey(new Date('2026-01-05T03:00:00.000Z'))).toBe('2025-12');
+  });
+});
+
+describe('dates before a policy period', () => {
+  it('treats the 10th as the previous period and the 11th as this one, in Korea time', () => {
+    expect(isDateBeforePolicyPeriod(new Date('2026-10-10T23:59:00+09:00'), '2026-10')).toBe(true);
+    expect(isDateBeforePolicyPeriod(new Date('2026-10-11T00:00:00+09:00'), '2026-10')).toBe(false);
+    expect(isDateBeforePolicyPeriod(new Date('2026-11-10T12:00:00+09:00'), '2026-10')).toBe(false);
+    expect(isDateBeforePolicyPeriod(new Date('invalid'), '2026-10')).toBe(false);
   });
 });
 

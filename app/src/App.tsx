@@ -394,7 +394,10 @@ function App() {
     batch.crossedAlerts.forEach((item) => { void sendBudgetAlerts(item.alerts, item.bucket, item.category); });
     if (document.visibilityState === 'visible') void SmsBridge.clearPaymentNotifications().catch(() => undefined);
     if (topUpResult.imported) show(`페이 충전 출금 ${topUpResult.imported}건을 분류 필요에 추가했습니다.`);
-    if (batch.appliedApprovals.length || batch.autoCancelled.length) show(`${batch.appliedApprovals.length}건의 승인 결제를 자동 반영했습니다.${batch.autoCancelled.length ? ` 취소 ${batch.autoCancelled.length}건도 반영했습니다.` : ''}`);
+    const appliedNotice = batch.appliedApprovals.length || batch.autoCancelled.length ? `${batch.appliedApprovals.length}건의 승인 결제를 자동 반영했습니다.${batch.autoCancelled.length ? ` 취소 ${batch.autoCancelled.length}건도 반영했습니다.` : ''}` : '';
+    // A late notice of an ended period is kept there; say so, since it does not show in this period (decision 2026-12-10).
+    const pastNotice = batch.pastPeriodApprovals.length ? `지난 기간 결제 ${batch.pastPeriodApprovals.length}건을 지난 기간 내역에 기록했습니다.` : '';
+    if (appliedNotice || pastNotice) show([appliedNotice, pastNotice].filter(Boolean).join(' '));
   }, [periodScope, budgetLimits.resident, budgetLimits.studySpace, categoryLimits, repository]);
   // Payments of a new period are stored before its plan exists; they count only after the deposit.
   useApprovalSync(activePolicy.confirmed || (policyBook.versions.length > 0 && policyBook.mode !== 'not-applicant'), processPendingApprovals);
