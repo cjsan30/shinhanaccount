@@ -72,9 +72,33 @@ export function resolveImportDuplicate(ledger: Ledger, incomingId: string, exist
   const existing = ledger.entries.find((entry) => entry.id === existingId);
   if (!incoming || incoming.status !== 'undecided' || !existing || !incoming.duplicateCandidateIds?.includes(existingId)) return ledger;
   if (!same) return { ...ledger, entries: ledger.entries.map((entry) => entry.id === incomingId ? { ...entry, duplicateCandidateIds: entry.duplicateCandidateIds?.filter((id) => id !== existingId) } : entry) };
+  return mergeIntoExisting(ledger, incoming, existing);
+}
+function mergeIntoExisting(ledger: Ledger, incoming: LedgerEntry, existing: LedgerEntry): Ledger {
+  const incomingId = incoming.id, existingId = existing.id;
   const merged = mergeTransactionOrigins(existing, incoming);
   return { ...ledger, entries: ledger.entries.filter((entry) => entry.id !== incomingId).map((entry) => {
     const updated = entry.id === existingId ? merged : entry;
     return { ...updated, duplicateCandidateIds: updated.duplicateCandidateIds?.map((id) => id === incomingId ? existingId : id).filter((id, index, ids) => id !== updated.id && ids.indexOf(id) === index && (id !== existingId || crossSource(merged, updated))) };
   }) };
+}
+
+/**
+ * Decision 2026-12-09: before a payment in 분류 필요 is classified, registered payments with the same
+ * amount within one minute are offered as the same payment. The merchant is not compared (card,
+ * bank and hand-entered names differ). Undecided and cancelled payments are not offered.
+ */
+export const CLASSIFY_DUPLICATE_WINDOW_MS = 60_000;
+export function findClassifyDuplicates(entries: LedgerEntry[], targetId: string): LedgerEntry[] {
+  const target = entries.find((entry) => entry.id === targetId);
+  const time = target ? Date.parse(target.occurredAt) : Number.NaN;
+  if (!target || !Number.isFinite(time)) return [];
+  return entries.filter((entry) => entry.id !== target.id && entry.status !== 'undecided' && entry.status !== 'cancelled' && entry.amount === target.amount && Math.abs(Date.parse(entry.occurredAt) - time) <= CLASSIFY_DUPLICATE_WINDOW_MS);
+}
+/** "같은 결제": the undecided payment joins the registered one, which keeps its classification. */
+export function mergeClassifyDuplicate(ledger: Ledger, incomingId: string, existingId: string): Ledger {
+  const incoming = ledger.entries.find((entry) => entry.id === incomingId);
+  const existing = ledger.entries.find((entry) => entry.id === existingId);
+  if (!incoming || incoming.status !== 'undecided' || !existing || !findClassifyDuplicates(ledger.entries, incomingId).includes(existing)) return ledger;
+  return mergeIntoExisting(ledger, incoming, existing);
 }
