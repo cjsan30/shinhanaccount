@@ -1,6 +1,6 @@
 import { koreaDate, koreaDateTimeInput, type BudgetKey } from '../../domain/budget';
 import { findCancellationCandidates, getRemainingPaymentAmount, getSupportAmount, type Ledger, type LedgerEntry } from '../../domain/ledger';
-import { POLICY_ITEMS } from '../../domain/policy';
+import type { AnyPolicyItemDefinition } from '../../domain/policy';
 import type { NativeCancellation } from '../../native/smsBridge';
 
 const won = (value: number) => `${value.toLocaleString('ko-KR')}원`;
@@ -53,22 +53,37 @@ export function PaymentDetail({ entry, merchantAlias, categoryNames, inActivePer
 
 type PaymentEditProps = {
   entry: LedgerEntry | null;
+  /** Every support item of the plan, the user's own items included. */
+  items: AnyPolicyItemDefinition[];
+  categoryNames: Record<string, string>;
   onSave: (bucket: BudgetKey, category: string) => void;
 };
 
-export function PaymentEdit({ entry, onSave }: PaymentEditProps) {
+const KEEP_CLASSIFICATION = '__keep';
+export function PaymentEdit({ entry, items, categoryNames, onSave }: PaymentEditProps) {
   if (!entry) return <p>수정할 결제가 없습니다.</p>;
+  const current = items.find((item) => item.ledgerCategories.includes(String(entry.category)));
+  // A classification that is no longer in the list (an item the user deleted) is offered as is,
+  // so saving another field does not quietly move the payment to a different item.
+  const { bucket, category } = entry;
+  const keep = !current && bucket && category ? { bucket, category } : undefined;
   // The caller reads the other fields by id when saving, so the ids are part of the contract.
   const save = () => {
-    const item = POLICY_ITEMS.find((candidate) => candidate.key === (document.getElementById('edit-category') as HTMLSelectElement | null)?.value);
-    if (item) onSave(item.bucket, item.ledgerCategories[0]);
+    const value = (document.getElementById('edit-category') as HTMLSelectElement | null)?.value;
+    if (keep && value === KEEP_CLASSIFICATION) { onSave(keep.bucket, keep.category); return; }
+    const item = items.find((candidate) => candidate.key === value);
+    if (item) onSave(item.bucket, item === current && category ? category : item.ledgerCategories[0]);
   };
+  const bucketName = (key: BudgetKey) => key === 'resident' ? '정주비' : '학습공간비';
   return <>
     <p>수정한 내역은 수동 입력 내역으로 기록됩니다.</p>
     <label>결제일시<input id="edit-occurred-at" aria-label="수정 결제일시" type="datetime-local" onClick={(event) => event.currentTarget.showPicker?.()} defaultValue={koreaDateTimeInput(entry.occurredAt)} /></label>
     <label>상호명<input id="edit-merchant" aria-label="수정 상호명" defaultValue={entry.merchant} /></label>
     <label>금액<input id="edit-amount" aria-label="수정 금액" type="number" inputMode="numeric" min="1" defaultValue={entry.amount} /></label>
-    <label>분류<select id="edit-category" aria-label="수정 분류" defaultValue={POLICY_ITEMS.find((item) => item.ledgerCategories.includes(String(entry.category)))?.key ?? 'food'}>{POLICY_ITEMS.map((item) => <option key={item.key} value={item.key}>{item.bucket === 'resident' ? '정주비' : '학습공간비'} · {item.label}</option>)}</select></label>
+    <label>분류<select id="edit-category" aria-label="수정 분류" defaultValue={keep ? KEEP_CLASSIFICATION : current?.key ?? 'food'}>
+      {keep && <option value={KEEP_CLASSIFICATION}>현재 분류 유지 · {bucketName(keep.bucket)} · {categoryNames[keep.category] || '분류 없음'}</option>}
+      {items.map((item) => <option key={item.key} value={item.key}>{bucketName(item.bucket)} · {item.label}</option>)}
+    </select></label>
     <label>메모 (선택)<input id="edit-memo" aria-label="결제 메모" defaultValue={entry.memo ?? ''} placeholder="예: 스터디 모임" maxLength={80} /></label>
     <button className="sheet-action" onClick={save}>수정 저장</button>
   </>;
