@@ -28,6 +28,7 @@ import java.util.TimeZone
 private const val TEST_APPROVAL_REQUEST = 7301
 private const val EXTRA_AMOUNT = "amount"
 private const val EXTRA_KIND = "kind"
+private const val EXTRA_MERCHANT = "merchant"
 
 private fun isVerifyApp(context: Context) = context.packageName.endsWith(".verify")
 
@@ -47,6 +48,7 @@ class VerifyToolsPlugin : Plugin() {
         val delaySeconds = (call.getInt("delaySeconds") ?: 15).coerceIn(5, 120)
         val intent = Intent(context, VerifyTestApprovalReceiver::class.java).putExtra(EXTRA_AMOUNT, call.getInt("amount") ?: 5000)
             .putExtra(EXTRA_KIND, if (withdrawal) "withdrawal" else "approval")
+            .putExtra(EXTRA_MERCHANT, call.getString("merchant")?.takeIf { it.isNotBlank() } ?: "검증 가맹점")
         // A new request code for every press, so a second fake notice does not replace one still waiting to fire.
         val requestCode = TEST_APPROVAL_REQUEST + (SystemClock.elapsedRealtime() % 1_000_000).toInt()
         val pending = PendingIntent.getBroadcast(context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -103,6 +105,7 @@ class VerifyTestApprovalReceiver : BroadcastReceiver() {
         if (!isVerifyApp(context)) return
         val amount = intent.getIntExtra(EXTRA_AMOUNT, 5000)
         val withdrawal = intent.getStringExtra(EXTRA_KIND) == "withdrawal"
+        val merchant = intent.getStringExtra(EXTRA_MERCHANT) ?: "검증 가맹점"
         val identifier = secureSmsPreferences(context).getString(if (withdrawal) TOPUP_ACCOUNT_KEY else "card_last_4", null) ?: return
         val seoul = TimeZone.getTimeZone("Asia/Seoul")
         val formattedAmount = String.format(Locale.KOREA, "%,d", amount)
@@ -110,7 +113,7 @@ class VerifyTestApprovalReceiver : BroadcastReceiver() {
         val body = if (withdrawal) {
             "${formattedAmount}원 카카오페이 입출금($identifier) " + SimpleDateFormat("MM.dd HH:mm", Locale.KOREA).apply { timeZone = seoul }.format(Date())
         } else {
-            "[신한체크승인] 검*증($identifier) " + SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).apply { timeZone = seoul }.format(Date()) + " (금액)${formattedAmount}원 검증 가맹점"
+            "[신한체크승인] 검*증($identifier) " + SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).apply { timeZone = seoul }.format(Date()) + " (금액)${formattedAmount}원 $merchant"
         }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(VERIFY_TEST_APPROVAL_CHANNEL, "검증용 가짜 결제 알림", NotificationManager.IMPORTANCE_DEFAULT))
