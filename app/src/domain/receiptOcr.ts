@@ -11,15 +11,29 @@ export function isValidReceiptDate(value: string | undefined): value is string {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-function formatDate(year: string | undefined, month: string, day: string, fallbackYear: number) {
-  const result = `${year ?? fallbackYear}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+function formatDate(year: string | number, month: string, day: string) {
+  const fullYear = typeof year === 'string' && year.length === 2 ? `20${year}` : year;
+  const result = `${fullYear}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
   return isValidReceiptDate(result) ? result : undefined;
 }
 
-function receiptDateFromText(text: string, fallbackYear: number) {
-  const candidates = [...text.matchAll(/(?<!\d)(20\d{2})\s*(?:[./-]|년)\s*(\d{1,2})\s*(?:[./-]|월)\s*(\d{1,2})(?:\s*일)?/g)]
+/**
+ * A receipt printed without a year was paid on or before today (Korea time), so it gets this year,
+ * or last year when this year would put it after today: a December receipt read in January is last year's.
+ */
+function dateWithoutYear(month: string, day: string, today: Date) {
+  const [year, todayMonth, todayDay] = koreaDate(today).split('-').map(Number);
+  const isAfterToday = Number(month) > todayMonth || (Number(month) === todayMonth && Number(day) > todayDay);
+  return formatDate(isAfterToday ? year - 1 : year, month, day);
+}
+
+// A four-digit year, or a two-digit one ('26.12.09', '26/12/09') with the same mark between all parts.
+const RECEIPT_DATE = /(?<!\d)(?:(20\d{2})\s*(?:[./-]|년)\s*(\d{1,2})\s*(?:[./-]|월)\s*(\d{1,2})(?:\s*일)?|(\d{2})([./-])(\d{1,2})\5(\d{1,2})(?![\d./-]))/g;
+
+function receiptDateFromText(text: string, today: Date) {
+  const candidates = [...text.matchAll(RECEIPT_DATE)]
     .map((match) => {
-      const date = formatDate(match[1], match[2], match[3], fallbackYear);
+      const date = match[1] ? formatDate(match[1], match[2], match[3]) : formatDate(match[4], match[6], match[7]);
       const line = text.slice(text.lastIndexOf('\n', match.index) + 1, text.indexOf('\n', match.index) < 0 ? text.length : text.indexOf('\n', match.index));
       const nearby = text.slice(Math.max(0, (match.index ?? 0) - 24), (match.index ?? 0) + match[0].length + 24);
       const paymentLabel = /승\s*인\s*일\s*시|결\s*제\s*일\s*시|매\s*출\s*일|거\s*래\s*일\s*시|결\s*제\s*일/.test(nearby);
@@ -34,12 +48,12 @@ function receiptDateFromText(text: string, fallbackYear: number) {
   // when a payment-date label is present. This prevents barcode/order digits
   // from becoming a fabricated date.
   const labelledShort = text.match(/(?:승\s*인\s*일\s*시|결\s*제\s*일\s*시|매\s*출\s*일|거\s*래\s*일\s*시|결\s*제\s*일)[^\n\d]{0,12}(\d{1,2})\s*(?:[./-]|월|\s+)\s*(\d{1,2})(?:\s*일)?/);
-  return labelledShort ? formatDate(undefined, labelledShort[1], labelledShort[2], fallbackYear) : undefined;
+  return labelledShort ? dateWithoutYear(labelledShort[1], labelledShort[2], today) : undefined;
 }
 
-export function parseReceiptOcr(text: string, year = new Date().getFullYear()): ReceiptDetails {
+export function parseReceiptOcr(text: string, today = new Date()): ReceiptDetails {
   const normalized = text.replace(/\r/g, '\n');
-  const date = receiptDateFromText(normalized, year);
+  const date = receiptDateFromText(normalized, today);
   // ML Kit can omit the trailing "원" and add spaces between Korean glyphs.
   // Semantic labels are stronger evidence than a bare number: a subtotal can
   // exceed the final payment amount on a receipt.

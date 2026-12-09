@@ -8,7 +8,19 @@ describe('receipt OCR extraction', () => {
 
   it('extracts Korean and space-separated receipt dates', () => {
     expect(parseReceiptOcr('2026년 9월 28일\n결제 합계 2,700원')).toEqual({ date: '2026-09-28', amount: 2700 });
-    expect(parseReceiptOcr('승인일시 09 28\n승인 금액: 1,230원', 2026)).toEqual({ date: '2026-09-28', amount: 1230 });
+    expect(parseReceiptOcr('승인일시 09 28\n승인 금액: 1,230원', new Date('2026-10-01T12:00:00+09:00'))).toEqual({ date: '2026-09-28', amount: 1230 });
+  });
+
+  it('reads a two-digit year and gives a date without a year the latest year not after today (error catalog E26)', () => {
+    expect(parseReceiptOcr('26/12/09 14:20\n결제금액 5,000')).toMatchObject({ date: '2026-12-09' });
+    expect(parseReceiptOcr('거래일시 26.12.09\n승인금액 5,000')).toMatchObject({ date: '2026-12-09' });
+    // A December receipt read in January, even on the 1st in Korea while UTC is still December 31.
+    expect(parseReceiptOcr('승인일시 12/28\n승인금액 5,000', new Date('2027-01-01T08:00:00+09:00'))).toMatchObject({ date: '2026-12-28' });
+    expect(parseReceiptOcr('승인일시 01/01\n승인금액 5,000', new Date('2027-01-01T08:00:00+09:00'))).toMatchObject({ date: '2027-01-01' });
+    // Mixed marks, impossible dates and longer digit runs are not dates.
+    expect(parseReceiptOcr('26.12-09\n결제금액 5,000')).not.toHaveProperty('date');
+    expect(parseReceiptOcr('26/13/40\n결제금액 5,000')).not.toHaveProperty('date');
+    expect(parseReceiptOcr('전화 010-12-34\n결제금액 5,000')).not.toHaveProperty('date');
   });
 
   it('uses a final payment label even when the receipt has a larger subtotal', () => {
