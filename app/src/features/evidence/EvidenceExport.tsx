@@ -12,6 +12,7 @@ import { getReportReadiness } from '../../domain/reportReadiness';
 import { addLostReceiptLinks, isEvidenceNotFound, pendingLostReceiptLinks } from '../../domain/lostEvidence';
 import { loadLostReceiptLinks, saveLostReceiptLinks } from '../../native/lostReceiptLinksStore';
 import { getMaskedAccountLast4, parseShinhanBankPdfExport } from '../../domain/shinhanBankImport';
+import { statementAutoMarks, syncStatementExclusions } from '../../domain/statementLedgerMatch';
 import { compareOccurredAt, type PolicyPeriod } from '../../domain/budget';
 import { isValidReceiptDate } from '../../domain/receiptOcr';
 import { addRasterPages, assembleEvidencePdf } from './pipeline/assemble';
@@ -246,8 +247,24 @@ export function EvidenceExport({ helpRequest = 0, reportEvidence, onReportEviden
     if (item.id !== id) return item;
     const excluded = new Set(item.excludedStatementRowIds ?? []);
     if (excluded.has(rowId)) excluded.delete(rowId); else excluded.add(rowId);
-    return { ...item, excludedStatementRowIds: [...excluded] };
+    const manual = new Set(item.statementManualRowIds ?? item.excludedStatementRowIds ?? []);
+    manual.add(rowId);
+    return { ...item, excludedStatementRowIds: [...excluded], statementManualRowIds: [...manual] };
   }));
+  // Decision 2026-12-09: withdrawals with no payment in the app, or paired with a 사업 무관 payment,
+  // are checked for the mosaic. Rows the user has checked or unchecked keep the user's choice.
+  const statementMarks = useMemo(() => new Map(reportEvidence.filter((item) => item.section === 'statement' && item.statementRows?.length).map((item) => [item.id, statementAutoMarks(item.statementRows!, entries, { periodKey, period })])), [reportEvidence, entries, periodKey, period]);
+  useEffect(() => {
+    const sameIds = (left: string[] = [], right: string[] = []) => left.length === right.length && left.every((id, index) => id === right[index]);
+    const changes = new Map<string, ReturnType<typeof syncStatementExclusions>>();
+    for (const item of reportEvidence) {
+      const marks = statementMarks.get(item.id);
+      if (!marks) continue;
+      const next = syncStatementExclusions(item, marks);
+      if (!sameIds(next.excludedStatementRowIds, item.excludedStatementRowIds) || !sameIds(next.statementManualRowIds, item.statementManualRowIds)) changes.set(item.id, next);
+    }
+    if (changes.size) onReportEvidenceChange((current) => current.map((item) => changes.has(item.id) ? { ...item, ...changes.get(item.id) } : item));
+  }, [reportEvidence, statementMarks, onReportEvidenceChange]);
   const verifyPdfPassword = async (item: Evidence) => {
     const result = await checkPdfOpens(item.file, statementPasswords[item.id] || undefined);
     if (result === 'unreadable') { setMessage(UNOPENABLE_PDF_MESSAGE); return; }
@@ -272,7 +289,7 @@ export function EvidenceExport({ helpRequest = 0, reportEvidence, onReportEviden
       if (!rows.length) throw new Error('입출금 행을 찾지 못했습니다.');
       const fileLast4 = getMaskedAccountLast4(parsed.find((row) => row.accountMasked)?.accountMasked);
       if (fileLast4 && fileLast4 !== account) { setMessage('입력한 계좌 끝 4자리와 파일의 계좌 정보가 다릅니다.'); return; }
-      const readPatch: Partial<ReportEvidenceRecord> = { statementRows: rows, excludedStatementRowIds: [], statementParseFailed: false, statementNeedsAccount: false, statementSourceRequiresPassword: Boolean(password) };
+      const readPatch: Partial<ReportEvidenceRecord> = { statementRows: rows, excludedStatementRowIds: [], statementManualRowIds: [], statementParseFailed: false, statementNeedsAccount: false, statementSourceRequiresPassword: Boolean(password) };
       // Same as the transaction import: a file without a readable account is attached only after the user confirms it.
       if (!fileLast4) { setStatementsWithoutAccount((current) => ({ ...current, [item.id]: readPatch })); setMessage('파일에서 계좌번호를 확인할 수 없습니다. 입력한 계좌의 내역이 맞으면 [그래도 첨부]를 눌러 주세요.'); return; }
       update(item.id, readPatch);
@@ -393,7 +410,7 @@ export function EvidenceExport({ helpRequest = 0, reportEvidence, onReportEviden
     } catch (error) { setMessage(error instanceof BenchmarkCancelled || error instanceof ExportCancelled ? '시간 측정을 취소했습니다. 선택한 파일은 그대로 유지됩니다.' : error instanceof Error ? error.message : '알고리즘 측정에 실패했습니다.'); }
     finally { setExporting(false); setProgress(null); }
   };
-  const statementDetails = (item: Evidence) => item.statementRows?.length ? <><details className="statement-redaction"><summary>입출금 {item.statementRows.length}행 · 모자이크 {item.excludedStatementRowIds?.length ?? 0}행</summary><div className="statement-redaction__rows">{item.statementRows.map((row) => <label className="statement-redaction__row" key={row.id}><input type="checkbox" checked={item.excludedStatementRowIds?.includes(row.id) ?? false} onChange={() => toggleStatementRow(item.id, row.id)} /><span><b>{row.date} {row.time}</b><small>{row.summary} · {row.merchant}</small></span><em>{won(row.withdrawal || row.deposit)}</em></label>)}</div></details>{item.statementSourceRequiresPassword && <label className="statement-source-password">제출용 원본 PDF 비밀번호<input aria-label={`${item.file.name} 제출용 PDF 비밀번호`} type="password" value={statementPasswords[item.id] ?? ''} onChange={(event) => setStatementPasswords((current) => ({ ...current, [item.id]: event.target.value }))} /><small>원본 입출금내역에 모자이크를 적용해 생성할 때만 사용하며 저장하지 않습니다.</small></label>}{!item.statementRows.some((row) => row.sourcePage !== undefined && row.sourceY !== undefined) && <small className="statement-source-note">이전 형식으로 읽은 파일입니다. <br />원본 레이아웃 제출을 위해 파일을 다시 추가해 주세요.</small>}</> : null;
+  const statementDetails = (item: Evidence) => item.statementRows?.length ? <><details className="statement-redaction"><summary>입출금 {item.statementRows.length}행 · 모자이크 {item.excludedStatementRowIds?.length ?? 0}행</summary>{(statementMarks.get(item.id)?.size ?? 0) > 0 && <small className="statement-redaction__note"><Sentences text="앱에 등록되지 않은 출금과 사업 무관으로 제외한 결제의 출금은 미리 체크했습니다. 직접 체크를 바꾼 행은 그대로 둡니다." /></small>}<div className="statement-redaction__rows">{item.statementRows.map((row) => { const mark = statementMarks.get(item.id)?.get(row.id); return <label className="statement-redaction__row" key={row.id}><input type="checkbox" checked={item.excludedStatementRowIds?.includes(row.id) ?? false} onChange={() => toggleStatementRow(item.id, row.id)} /><span><b>{row.date} {row.time}</b><small>{row.summary} · {row.merchant}</small>{mark && <i className="statement-redaction__mark">{mark === 'unregistered' ? '앱에 없는 출금' : '사업 무관 제외 결제'}</i>}</span><em>{won(row.withdrawal || row.deposit)}</em></label>; })}</div></details>{item.statementSourceRequiresPassword && <label className="statement-source-password">제출용 원본 PDF 비밀번호<input aria-label={`${item.file.name} 제출용 PDF 비밀번호`} type="password" value={statementPasswords[item.id] ?? ''} onChange={(event) => setStatementPasswords((current) => ({ ...current, [item.id]: event.target.value }))} /><small>원본 입출금내역에 모자이크를 적용해 생성할 때만 사용하며 저장하지 않습니다.</small></label>}{!item.statementRows.some((row) => row.sourcePage !== undefined && row.sourceY !== undefined) && <small className="statement-source-note">이전 형식으로 읽은 파일입니다. <br />원본 레이아웃 제출을 위해 파일을 다시 추가해 주세요.</small>}</> : null;
   const paymentTime = (payment: LedgerEntry) => new Intl.DateTimeFormat('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Seoul' }).format(new Date(payment.occurredAt));
   /**
    * 결제별 영수증: every payment of the period, those without a receipt first (newest first), then

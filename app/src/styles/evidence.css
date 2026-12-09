@@ -1224,3 +1224,20 @@
   font-size: 13px;
   line-height: 1.5;
 }
+
+.statement-redaction__note {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.statement-redaction__row .statement-redaction__mark {
+  justify-self: start;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #4a3a1c;
+  color: #ffd27a;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+}
