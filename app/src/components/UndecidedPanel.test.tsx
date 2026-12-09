@@ -227,6 +227,13 @@ describe('subsidy amount controls', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('지원금 반영 금액은 결제 금액 이하로 입력해 주세요.');
     expect(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })).toHaveTextContent('50,000원');
   });
+  it('names an amount change as the reason for a support amount review', () => {
+    const changed = { ...entry, supportAmount: 30000, supportAmountReviewRequired: true, supportAmountReviewReason: 'amountChanged' as const, previousSupportAmount: 30000 };
+    render(<UndecidedPanel entries={[changed]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} onSupportAmountChange={vi.fn()} />);
+    expect(screen.getByText(/결제 금액 변경 · 금액 재확인 필요/)).toBeInTheDocument();
+    expect(screen.queryByText(/부분 취소/)).not.toBeInTheDocument();
+    expect(screen.getByText('이전 지원금 반영 30,000원')).toBeInTheDocument();
+  });
   it('keeps partial-cancellation review and an already saved portion visible while folded', () => {
     const partial = { ...entry, cancelledAmount: 35000, supportAmountReviewRequired: true, previousSupportAmount: 30000 };
     const saved = { ...entry, id: 'saved', merchant: '저장된 일부 결제', supportAmount: 20000 };

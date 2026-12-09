@@ -10,7 +10,7 @@ import { LOCAL_STORAGE_KEYS } from './storageKeys';
 export type LedgerStatus = 'classified' | 'excluded' | 'undecided' | 'cancelled';
 // Keep original transaction amounts separate from subsidy amounts.
 export type LedgerSource = 'demo' | 'sms' | 'notification' | 'excel' | 'cardPdf' | 'bankCsv' | 'manual';
-export type LedgerEntry = NativeApproval & { id: string; status: LedgerStatus; bucket?: BudgetKey; category?: string; periodKey?: string; approvalNumber?: string; source?: LedgerSource; cancelledAt?: string; cancelledAmount?: number; supportAmount?: number; supportAmountReviewRequired?: boolean; previousSupportAmount?: number; previousClassification?: ManualClassification; memo?: string; /** Set while the payment is excluded as made before the subsidy deposit; restores the earlier state. */ beforeDeposit?: { status: LedgerStatus; bucket?: BudgetKey; category?: string }; /** The user counted this payment although it was made before the deposit; it is not left out again. */ includedBeforeDeposit?: boolean; evidence?: StoredEvidence[]; importOrigins?: TransactionOrigin[]; bankSummary?: string; duplicateCandidateIds?: string[] };
+export type LedgerEntry = NativeApproval & { id: string; status: LedgerStatus; bucket?: BudgetKey; category?: string; periodKey?: string; approvalNumber?: string; source?: LedgerSource; cancelledAt?: string; cancelledAmount?: number; supportAmount?: number; supportAmountReviewRequired?: boolean; /** Why the review is needed; absent means a partial cancellation. */ supportAmountReviewReason?: 'amountChanged'; previousSupportAmount?: number; previousClassification?: ManualClassification; memo?: string; /** Set while the payment is excluded as made before the subsidy deposit; restores the earlier state. */ beforeDeposit?: { status: LedgerStatus; bucket?: BudgetKey; category?: string }; /** The user counted this payment although it was made before the deposit; it is not left out again. */ includedBeforeDeposit?: boolean; evidence?: StoredEvidence[]; importOrigins?: TransactionOrigin[]; bankSummary?: string; duplicateCandidateIds?: string[] };
 export type Ledger = { entries: LedgerEntry[]; alertThresholds: [number, number] };
 export type ApplyPaymentResult = { ledger: Ledger; entry: LedgerEntry; alerts: number[] };
 export type ManualClassification = { bucket: BudgetKey; category: string };
@@ -125,11 +125,18 @@ export function updateLedgerEntry(ledger: Ledger, entryId: string, patch: Editab
   // Keep where the payment came from as it was before the edit, so a later card or bank
   // statement still finds it; otherwise the same payment is imported and counted twice.
   const origins = transactionOrigins(entry);
+  // A support amount fixed when the payment was classified follows a new payment amount if the whole
+  // payment was counted; a partly counted payment keeps its amount and asks for a review (decision 2026-12-10).
+  const amount = Math.floor(patch.amount);
+  const support = amount === entry.amount || entry.supportAmount === undefined ? {}
+    : getSupportAmount(entry) >= getRemainingPaymentAmount(entry) ? { supportAmount: Math.max(0, amount - (entry.cancelledAmount ?? 0)) }
+    : { supportAmountReviewRequired: true, ...(entry.supportAmountReviewRequired ? {} : { supportAmountReviewReason: 'amountChanged' as const }), previousSupportAmount: entry.previousSupportAmount ?? getSupportAmount(entry) };
   return { ...ledger, entries: ledger.entries.map((candidate) => candidate.id === entryId ? {
     ...candidate,
     ...(origins.length ? { importOrigins: origins } : {}),
+    ...support,
     merchant: patch.merchant.trim(),
-    amount: Math.floor(patch.amount),
+    amount,
     occurredAt: occurredAt.toISOString(),
     periodKey: getPolicyPeriodKey(occurredAt),
     bucket: patch.bucket,
@@ -190,7 +197,7 @@ export function applyCancellation(ledger: Ledger, entryId: string, cancellationA
   return {
     ...ledger,
     entries: ledger.entries.map((candidate) => candidate.id === entryId
-      ? { ...candidate, cancelledAmount: (candidate.cancelledAmount ?? 0) + cancellationAmount, cancelledAt, supportAmountReviewRequired: true, previousSupportAmount: candidate.previousSupportAmount ?? getSupportAmount(candidate) }
+      ? { ...candidate, cancelledAmount: (candidate.cancelledAmount ?? 0) + cancellationAmount, cancelledAt, supportAmountReviewRequired: true, supportAmountReviewReason: undefined, previousSupportAmount: candidate.previousSupportAmount ?? getSupportAmount(candidate) }
       : candidate),
   };
 }
@@ -199,7 +206,7 @@ export function reclassifyUndecided(ledger: Ledger, entryId: string, classificat
   if (!entry || entry.status !== 'undecided' || entry.duplicateCandidateIds?.length) throw new Error('Only resolved undecided entries can be reclassified');
   const previousSpent = getCategorySpent(ledger, classification.bucket, classification.category, getEntryPeriodKey(entry, period), period);
   if (getSupportAmount(entry) <= 0) throw new Error('지원금 반영 금액을 확인해 주세요.');
-  const nextEntry: LedgerEntry = { ...entry, supportAmount: getSupportAmount(entry), supportAmountReviewRequired: false, previousSupportAmount: undefined, previousClassification: undefined, importOrigins: transactionOrigins(entry), status: 'classified', bucket: classification.bucket, category: classification.category, source: 'manual' };
+  const nextEntry: LedgerEntry = { ...entry, supportAmount: getSupportAmount(entry), supportAmountReviewRequired: false, supportAmountReviewReason: undefined, previousSupportAmount: undefined, previousClassification: undefined, importOrigins: transactionOrigins(entry), status: 'classified', bucket: classification.bucket, category: classification.category, source: 'manual' };
   const nextLedger = { ...ledger, entries: ledger.entries.map((candidate) => candidate.id === entryId ? nextEntry : candidate) };
   const currentSpent = getCategorySpent(nextLedger, classification.bucket, classification.category, getEntryPeriodKey(nextEntry, period), period);
   return { ledger: nextLedger, entry: nextEntry, alerts: getCrossedAlertThresholds(previousSpent, currentSpent, categoryLimits[classification.category] ?? limits[classification.bucket], ledger.alertThresholds) };
