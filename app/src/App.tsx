@@ -8,6 +8,7 @@ import { Toast } from './components/Toast';
 import { previousPanel, type Panel } from './domain/navigation';
 import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodRange, fromKoreaDateTimeInput, koreaDateTimeInput, type BudgetKey } from './domain/budget';
 import { createImportUndo, undoImport, type ImportUndo } from './domain/importUndo';
+import { saveOnLatest } from './features/payments/saveOnLatest';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
@@ -359,21 +360,24 @@ function App() {
     ]);
     if (isDisposed()) return;
     if (!result.items.length && !reviewResult.items.length && !cancellationResult.items.length && !withdrawalResult.items.length) return;
-    const batch = applyApprovalBatch({
-      ledger: ledgerRef.current,
-      approvals: result.items,
-      reviews: reviewResult.items,
-      cancellations: cancellationResult.items,
-      scope: periodScope,
-      limits: { resident: budgetLimits.resident, studySpace: budgetLimits.studySpace },
-      categoryLimits,
-      classify: (merchant) => classifyWithMerchantRules(merchant, merchantRulesRef.current),
-    });
-    // Pay top-ups join as undecided payments; other withdrawals are only acknowledged.
-    // A statement row imported earlier absorbs its notice instead of adding a second entry.
-    const topUpResult = reconcileImportedEntries(batch.ledger.entries, topUpEntries(withdrawalResult.items));
-    const nextLedger = { ...batch.ledger, entries: topUpResult.entries };
-    await repository.save({ ledger: nextLedger });
+    const build = (base: Ledger) => {
+      const batch = applyApprovalBatch({
+        ledger: base,
+        approvals: result.items,
+        reviews: reviewResult.items,
+        cancellations: cancellationResult.items,
+        scope: periodScope,
+        limits: { resident: budgetLimits.resident, studySpace: budgetLimits.studySpace },
+        categoryLimits,
+        classify: (merchant) => classifyWithMerchantRules(merchant, merchantRulesRef.current),
+      });
+      // Pay top-ups join as undecided payments; other withdrawals are only acknowledged.
+      // A statement row imported earlier absorbs its notice instead of adding a second entry.
+      const topUpResult = reconcileImportedEntries(batch.ledger.entries, topUpEntries(withdrawalResult.items));
+      return { batch, topUpResult, nextLedger: { ...batch.ledger, entries: topUpResult.entries } };
+    };
+    // A change the user makes while this is being saved is built on again, not overwritten (error catalog E17).
+    const { batch, topUpResult, nextLedger } = await saveOnLatest(() => ledgerRef.current, build, (built) => repository.save({ ledger: built.nextLedger }));
     ledgerRef.current = nextLedger;
     setLedger(nextLedger);
     await acknowledgeApprovals(result.items);
