@@ -7,6 +7,7 @@ import { BottomSheet } from './components/BottomSheet';
 import { Toast } from './components/Toast';
 import { previousPanel, type Panel } from './domain/navigation';
 import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodRange, koreaDateTimeInput, type BudgetKey } from './domain/budget';
+import { createImportUndo, undoImport, type ImportUndo } from './domain/importUndo';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
@@ -152,7 +153,7 @@ function App() {
   const [latestImportSummary, setLatestImportSummary] = useState<ImportSummary | null>(null);
   const [importReading, setImportReading] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
-  const [undoImportLedger, setUndoImportLedger] = useState<Ledger | null>(null);
+  const [pendingImportUndo, setPendingImportUndo] = useState<ImportUndo | null>(null);
   const [importSafety, setImportSafety] = useState<ReturnType<typeof filterTransactionsForConfiguredCard> | null>(null);
   const [policyBook, setPolicyBook] = useState(initialState.policyBook);
   const policyBookRef = useRef(policyBook);
@@ -484,6 +485,9 @@ function App() {
     } catch { show('이 기능은 Android 앱에서 사용할 수 있습니다.'); }
   };
   const restoreBackup = (payload: BackupPayload) => {
+    // A restored ledger is not the one the last import changed, so that import can no longer be taken back.
+    setPendingImportUndo(null);
+    undoImportStatementIdRef.current = null;
     setLedger(payload.ledger);
     setPolicyBook(payload.policyBook);
     setMerchantRules(payload.merchantRules);
@@ -525,7 +529,7 @@ function App() {
   const applyCardExport = () => {
     if (!importTransactions) return;
     const result = importCardTransactions(ledger, importTransactions, card, activePolicy.periodKey, policy.period, (merchant) => classifyWithMerchantRules(merchant, merchantRules));
-    setUndoImportLedger(ledger);
+    setPendingImportUndo(createImportUndo(ledger, result.ledger));
     setLedger(result.ledger);
     if (approvalReview) {
       void SmsBridge.acknowledgePendingApprovalReviews({ ids: [approvalReview.id] });
@@ -539,10 +543,12 @@ function App() {
     show(result.replacedDemo ? `데모 내역을 실제 ${result.imported}건으로 교체했습니다.` : `${result.imported}건을 가져왔습니다.`);
   };
   const undoLatestImport = () => {
-    if (!undoImportLedger) return;
-    setLedger(undoImportLedger);
-    ledgerRef.current = undoImportLedger;
-    setUndoImportLedger(null);
+    if (!pendingImportUndo) return;
+    // Take back only what the import changed: payments recorded or edited since stay (error catalog E02).
+    const next = undoImport(ledgerRef.current, pendingImportUndo);
+    setLedger(next);
+    ledgerRef.current = next;
+    setPendingImportUndo(null);
     setImportResult(null);
     setLatestImportSummary(null);
     const statementId = undoImportStatementIdRef.current;
@@ -560,7 +566,7 @@ function App() {
     const next = resetAppData({ ledger: ledgerRef.current, policyBook: policyBookRef.current, merchantRules: merchantRulesRef.current, reportEvidence: reportEvidenceRef.current, verification: verificationRef.current }, scopes);
     ledgerRef.current = next.ledger; policyBookRef.current = next.policyBook; merchantRulesRef.current = next.merchantRules;
     setLedger(next.ledger); setPolicyBook(next.policyBook); setMerchantRules(next.merchantRules); setReportEvidence(next.reportEvidence ?? []);
-    if (scopes.includes('ledger')) { setUndoImportLedger(null); undoImportStatementIdRef.current = null; setImportResult(null); setLatestImportSummary(null); }
+    if (scopes.includes('ledger')) { setPendingImportUndo(null); undoImportStatementIdRef.current = null; setImportResult(null); setLatestImportSummary(null); }
     show('선택한 데이터를 초기화했습니다.');
   };
   const applyBudgetAdjustment = async (transfer: BudgetTransfer) => {
@@ -803,7 +809,7 @@ function App() {
   let content: ReactNode;
   if (panel === 'resident') content = <Table rows={rowsFor('resident')} />;
   else if (panel === 'study') content = <Table rows={rowsFor('studySpace')} />;
-  else if (panel === 'undecided') content = <><ImportMergeSummary summary={latestImportSummary} entries={ledger.entries} onUndo={undoImportLedger ? undoLatestImport : undefined} /><p className="undecided-summary">분류 필요 {undecidedCount}건 · 분류 전에는 예산과 경고에 반영되지 않습니다.</p><UndecidedPanel onDelete={deleteFromList} entries={currentUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onMergeDuplicate={mergeUndecidedDuplicate} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} />{previousUndecided.length > 0 && <details className="previous-undecided"><summary>이전 기간 분류 필요 {previousUndecided.length}건</summary><UndecidedPanel entries={previousUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onMergeDuplicate={mergeUndecidedDuplicate} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} /></details>}</>;
+  else if (panel === 'undecided') content = <><ImportMergeSummary summary={latestImportSummary} entries={ledger.entries} onUndo={pendingImportUndo ? undoLatestImport : undefined} /><p className="undecided-summary">분류 필요 {undecidedCount}건 · 분류 전에는 예산과 경고에 반영되지 않습니다.</p><UndecidedPanel onDelete={deleteFromList} entries={currentUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onMergeDuplicate={mergeUndecidedDuplicate} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} />{previousUndecided.length > 0 && <details className="previous-undecided"><summary>이전 기간 분류 필요 {previousUndecided.length}건</summary><UndecidedPanel entries={previousUndecided} items={allPolicyItems} allEntries={ledger.entries} onResolveDuplicate={(incomingId, existingId, same) => { const updated = resolveImportDuplicate(ledger, incomingId, existingId, same); if (updated === ledger) return; setLedger(updated); if (same) setReportEvidence((current) => current.map((evidence) => evidence.linkedEntryId === incomingId ? { ...evidence, linkedEntryId: existingId } : evidence)); }} onMergeDuplicate={mergeUndecidedDuplicate} onSupportAmountChange={changeSupportAmount} onClassify={applyUndecidedBatch} onExclude={(ids) => { if (!window.confirm(`선택한 ${ids.length}건을 사업 무관 지출로 제외할까요?\n제외한 내역은 결제 상세에서 분류 필요로 되돌릴 수 있습니다.`)) return false; setLedger((current) => excludeUndecided(current, ids)); show(`${ids.length}건을 사업 무관 지출로 제외했습니다.`); return true; }} /></details>}</>;
   else if (panel === 'recent') content = <PaymentHistory onDelete={deleteFromList} view={historyView} onViewChange={setHistoryView} entries={recent} categoryNames={entryCategoryNames} filterOptions={allPolicyItems.map((item) => ({ key: item.ledgerCategories[0], label: item.label }))} isEntryInActivePeriod={(entry) => isInPeriodScope(entry, periodScope)} displayMerchant={(entry) => getMerchantAlias(entry.merchant, merchantRules) || entry.merchant} isSuspectedDuplicate={(entry) => findSuspectedDuplicates(ledger, entry, entry.id).length > 0} onOpen={beginDetail} />;
   else if (panel === 'detail') content = <PaymentDetail entry={detailTarget} merchantAlias={detailTarget ? getMerchantAlias(detailTarget.merchant, merchantRules) : undefined} categoryNames={entryCategoryNames} inActivePeriod={detailTarget ? isInPeriodScope(detailTarget, periodScope) : true} hasSuspectedDuplicate={detailTarget ? findSuspectedDuplicates(ledger, detailTarget, detailTarget.id).length > 0 : false} onEdit={beginEdit} onMarkUndecided={(entry) => { setLedger(markAsUndecided(ledger, entry.id)); setDetailTargetId(null); setPanel('undecided'); show('분류 필요로 되돌렸습니다. 분류 전에는 예산과 경고에 반영되지 않습니다.'); }} onIncludeBeforeDeposit={(entry) => { const next = includeBeforeDepositPayment(ledger, entry.id); ledgerRef.current = next; setLedger(next); show(next.entries.find((item) => item.id === entry.id)?.status === 'classified' ? '이 결제를 예산에 포함했습니다.' : '분류 필요로 옮겼습니다. 분류하면 예산에 반영됩니다.'); }} onCancel={(entry) => { setCancellationTarget(entry); setCancellationAmount(String(getRemainingPaymentAmount(entry))); setPanel('cancel'); }} onDelete={(entry) => { setDeleteTarget(entry); setPanel('delete'); }} />;
   else if (panel === 'edit') content = <PaymentEdit entry={editTarget} items={allPolicyItems} categoryNames={entryCategoryNames} onSave={saveEditedEntry} />;
@@ -811,7 +817,7 @@ function App() {
   else if (panel === 'cancel') content = <PaymentCancel entry={cancellationTarget} amount={cancellationAmount} onAmountChange={setCancellationAmount} onConfirm={confirmCancellation} />;
   else if (panel === 'cancel-review') content = <CancellationReview ledger={ledger} notices={cancellationReviews} onConfirm={confirmCancellationReview} />;
   else if (panel === 'evidence') content = <EvidenceExport helpRequest={pdfHelpRequest} reportEvidence={reportEvidence} onReportEvidenceChange={setReportEvidence} summary={reportSummary} entries={ledger.entries} periodKey={activePolicy.periodKey} period={policy.period} onNotify={show} />;
-  else if (panel === 'import') content = <TransactionImport cardLast4={card} periodKey={activePolicy.periodKey} period={policy.period} notify={show} onImport={(payload: TransactionImportPayload) => { undoImportStatementIdRef.current = null; if (payload.statement) { const statement = payload.statement; const total = reportEvidenceRef.current.reduce((sum, item) => sum + item.stored.size, 0); if (total + statement.file.size > 120 * 1024 * 1024) show('거래내역은 가져오지만 제출 원본 합계 120MB를 초과해 PDF 첨부는 추가하지 않습니다.'); else { const statementId = crypto.randomUUID(); undoImportStatementIdRef.current = statementId; void storeEvidence(statement.file).then((stored) => setReportEvidence((current) => [...current, { id: statementId, stored, section: 'statement', statementRows: toStatementRows(statement.transactions), excludedStatementRowIds: [], statementParseFailed: false, statementSourceRequiresPassword: statement.requiresPassword, order: Math.max(-1, ...current.filter((item) => item.section === 'statement').map((item) => item.order)) + 1 }])).catch(() => show('거래내역은 가져왔지만 사용보고서 원본 저장에 실패했습니다. 사용보고서 작성 화면에서 다시 추가해 주세요.')); } } const result = payload.source === 'account' ? importBankTransactions(ledger, payload.bankTransactions ?? [], payload.identifierLast4, activePolicy.periodKey, policy.period) : importCardTransactions(ledger, payload.cardTransactions ?? [], payload.identifierLast4, activePolicy.periodKey, policy.period, (merchant) => classifyWithMerchantRules(merchant, merchantRules)); setUndoImportLedger(ledger); setLedger(result.ledger); leaveImport(); setLatestImportSummary(summarizeImport(result)); setPanel('undecided'); const outside = payload.excludedOutsidePeriod ? ` 기간 외 ${payload.excludedOutsidePeriod}건은 저장하지 않았습니다.` : ''; show(result.replacedDemo ? `데모 내역을 실제 ${result.imported}건으로 교체했습니다.${outside}` : `${result.imported}건을 가져왔습니다.${outside}`); }} />;
+  else if (panel === 'import') content = <TransactionImport cardLast4={card} periodKey={activePolicy.periodKey} period={policy.period} notify={show} onImport={(payload: TransactionImportPayload) => { undoImportStatementIdRef.current = null; if (payload.statement) { const statement = payload.statement; const total = reportEvidenceRef.current.reduce((sum, item) => sum + item.stored.size, 0); if (total + statement.file.size > 120 * 1024 * 1024) show('거래내역은 가져오지만 제출 원본 합계 120MB를 초과해 PDF 첨부는 추가하지 않습니다.'); else { const statementId = crypto.randomUUID(); undoImportStatementIdRef.current = statementId; void storeEvidence(statement.file).then((stored) => setReportEvidence((current) => [...current, { id: statementId, stored, section: 'statement', statementRows: toStatementRows(statement.transactions), excludedStatementRowIds: [], statementParseFailed: false, statementSourceRequiresPassword: statement.requiresPassword, order: Math.max(-1, ...current.filter((item) => item.section === 'statement').map((item) => item.order)) + 1 }])).catch(() => show('거래내역은 가져왔지만 사용보고서 원본 저장에 실패했습니다. 사용보고서 작성 화면에서 다시 추가해 주세요.')); } } const result = payload.source === 'account' ? importBankTransactions(ledger, payload.bankTransactions ?? [], payload.identifierLast4, activePolicy.periodKey, policy.period) : importCardTransactions(ledger, payload.cardTransactions ?? [], payload.identifierLast4, activePolicy.periodKey, policy.period, (merchant) => classifyWithMerchantRules(merchant, merchantRules)); setPendingImportUndo(createImportUndo(ledger, result.ledger)); setLedger(result.ledger); leaveImport(); setLatestImportSummary(summarizeImport(result)); setPanel('undecided'); const outside = payload.excludedOutsidePeriod ? ` 기간 외 ${payload.excludedOutsidePeriod}건은 저장하지 않았습니다.` : ''; show(result.replacedDemo ? `데모 내역을 실제 ${result.imported}건으로 교체했습니다.${outside}` : `${result.imported}건을 가져왔습니다.${outside}`); }} />;
   else if (panel === 'rules') content = <RuleManager rules={merchantRules} categoryNames={categoryNames} onRulesChange={setMerchantRules} notify={show} />;
   else if (panel === 'settings') content = <SettingsHub onOpen={setPanel} feedbackBody={buildFeedbackBody} />;
   else if (panel === 'accessibility') content = <AccessibilitySettings preferences={accessibilityPreferences} onChange={setAccessibilityPreferences} />;
