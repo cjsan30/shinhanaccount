@@ -10,10 +10,14 @@ export type StatementMaskBlock = {
   label: string;
 };
 
+/** Label of a block whose rows were hidden for different reasons. */
+export const MIXED_MASK_LABEL = '제출 제외';
+
 /**
- * Consecutive hidden rows with the same reason are rendered as one clean block;
- * a new reason starts a new block so each box names a single reason. Keeping
- * this calculation separate from canvas rendering makes it safe to preserve a
+ * Consecutive hidden rows are rendered as one clean block. A block names its
+ * reason when all rows share it; mixed reasons read simply "제출 제외" so the
+ * page does not alternate between many small labelled boxes. Keeping this
+ * calculation separate from canvas rendering makes it safe to preserve a
  * visible row between two excluded groups.
  */
 export function groupStatementMaskBlocks(rows: StatementRow[], hiddenReasons: ReadonlyMap<string, string>): StatementMaskBlock[] {
@@ -22,7 +26,7 @@ export function groupStatementMaskBlocks(rows: StatementRow[], hiddenReasons: Re
     const reason = hiddenReasons.get(row.id);
     if (!reason) return;
     const last = blocks.at(-1);
-    if (last && last.lastIndex === index - 1 && last.label === reason) last.lastIndex = index;
+    if (last && last.lastIndex === index - 1) { last.lastIndex = index; if (last.label !== reason) last.label = MIXED_MASK_LABEL; }
     else blocks.push({ firstIndex: index, lastIndex: index, label: reason });
   });
   return blocks;
