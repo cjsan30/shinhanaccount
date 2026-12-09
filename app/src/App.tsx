@@ -6,7 +6,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { BottomSheet } from './components/BottomSheet';
 import { Toast } from './components/Toast';
 import { previousPanel, type Panel } from './domain/navigation';
-import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodRange, koreaDateTimeInput, type BudgetKey } from './domain/budget';
+import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodRange, fromKoreaDateTimeInput, koreaDateTimeInput, type BudgetKey } from './domain/budget';
 import { createImportUndo, undoImport, type ImportUndo } from './domain/importUndo';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
@@ -92,7 +92,8 @@ const LoadingPanel = () => <p className="panel-loading" role="status">화면을 
 
 type ManualClassificationChoice = 'auto' | 'undecided' | string;
 const won = (value: number) => `${value.toLocaleString('ko-KR')}원`;
-const manualDateTimeValue = (date = new Date()) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+// The payment form shows and reads Korea time, whatever time zone the phone is set to (error catalog E09).
+const manualDateTimeValue = (date = new Date()) => koreaDateTimeInput(date.toISOString());
 const categoryNames: Record<string, string> = { lodging: '주거비', food: '식비', education: '교육비', transport: '교통비', studyCafe: '스터디카페', generalCafe: '카페', readingRoom: '독서실' };
 const RECOVERY_DISMISSED_EVENT_KEY = LOCAL_STORAGE_KEYS.forceStopRecoveryDismissed.key;
 
@@ -692,7 +693,7 @@ function App() {
   const submitManualPayment = () => {
     const merchant = manualPayment.merchant.trim();
     const amount = Number(manualPayment.amount.replaceAll(',', ''));
-    const occurredAt = new Date(manualPayment.occurredAt);
+    const occurredAt = fromKoreaDateTimeInput(manualPayment.occurredAt);
     if (!merchant || !Number.isFinite(amount) || amount <= 0 || Number.isNaN(occurredAt.getTime())) { show('결제일시, 상호명, 금액을 확인해 주세요.'); return; }
     const payment: NativeApproval = { id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cardLast4: card, occurredAt: occurredAt.toISOString(), merchant, amount: Math.floor(amount), source: 'manual' };
     const suspected = findSuspectedDuplicates(ledger, payment);

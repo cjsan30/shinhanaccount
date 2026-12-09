@@ -1,4 +1,4 @@
-import { calculateBudgetSummary, compareOccurredAt, getCrossedAlertThresholds, isSameOccurredAt, getPolicyPeriodKey, isDateInPolicyPeriod, type BudgetKey, type BudgetSummary, type PolicyPeriod } from './budget';
+import { calculateBudgetSummary, compareOccurredAt, getCrossedAlertThresholds, isSameOccurredAt, fromKoreaDateTimeInput, getPolicyPeriodKey, isDateInPolicyPeriod, type BudgetKey, type BudgetSummary, type PolicyPeriod } from './budget';
 import type { PaymentClassification } from './sms';
 import type { NativeApproval } from '../native/smsBridge';
 import { isImportable, type ImportedCardTransaction } from './shinhanImport';
@@ -120,7 +120,7 @@ export type EditableLedgerEntry = Pick<LedgerEntry, 'merchant' | 'amount' | 'occ
 export function updateLedgerEntry(ledger: Ledger, entryId: string, patch: EditableLedgerEntry): Ledger {
   const entry = ledger.entries.find((candidate) => candidate.id === entryId);
   if (!entry || entry.status === 'cancelled') return ledger;
-  const occurredAt = new Date(patch.occurredAt);
+  const occurredAt = fromKoreaDateTimeInput(patch.occurredAt);
   if (!patch.merchant.trim() || !Number.isFinite(patch.amount) || patch.amount <= 0 || Number.isNaN(occurredAt.getTime())) throw new Error('Invalid ledger entry');
   // Keep where the payment came from as it was before the edit, so a later card or bank
   // statement still finds it; otherwise the same payment is imported and counted twice.

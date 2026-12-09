@@ -80,6 +80,19 @@ export function koreaDateTimeInput(value: string) {
   const shifted = new Date(date.getTime() + 9 * 3_600_000);
   return shifted.toISOString().slice(0, 16);
 }
+/**
+ * The time a datetime-local input holds (`YYYY-MM-DDTHH:mm`), read as Korea time. The input shows Korea time
+ * (`koreaDateTimeInput`); reading it with the phone's own time zone would move the payment on every save.
+ */
+export function fromKoreaDateTimeInput(value: string) {
+  const local = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value);
+  return new Date(local ? `${value.length === 16 ? `${value}:00` : value}+09:00` : value || 'invalid');
+}
+/** Korean time of day (`HH:mm:ss`) of a stored time. */
+export function koreaTimeOfDay(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : new Date(date.getTime() + 9 * 3_600_000).toISOString().slice(11, 19);
+}
 /** The first day the period can open and its fixed last day, before any deposit. */
 export function getPeriodBounds(periodKey: string) {
   const [year, month] = periodKey.split('-').map(Number);
