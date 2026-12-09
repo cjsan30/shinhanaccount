@@ -128,7 +128,7 @@ class ShinhanMessageNotificationListener : NotificationListenerService() {
         val approvalNotices = mutableListOf<Triple<Approval, String, String?>>()
         for (candidate in candidates) {
             if (topUpAccount != null) {
-                val withdrawal = parseAccountWithdrawal(title, candidate.body, topUpAccount)?.copy(notificationPostedAt = candidate.postedAt)
+                val withdrawal = parseAccountWithdrawal(title, candidate.body, topUpAccount, postedAt = candidate.postedAt)?.copy(notificationPostedAt = candidate.postedAt)
                 if (withdrawal != null) {
                     val raw = listOf("withdrawal", withdrawal.occurredAt, withdrawal.amount.toString(), withdrawal.counterparty, candidate.postedAt.toString(), sbn.key).joinToString("|")
                     val sourceId = "notification-" + MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -144,7 +144,7 @@ class ShinhanMessageNotificationListener : NotificationListenerService() {
                 }
             }
             if (card == null) continue
-            val cancellation = parseCancellation(candidate.body, card)
+            val cancellation = parseCancellation(candidate.body, card, postedAt = candidate.postedAt)
             if (cancellation != null) {
                 val notice = cancellation.copy(notificationPostedAt = candidate.postedAt, source = "notification")
                 val sourceId = notificationSourceId(notice, candidate.postedAt, "cancel|${sbn.key}")
@@ -155,10 +155,10 @@ class ShinhanMessageNotificationListener : NotificationListenerService() {
                 }
                 continue
             }
-            val review = parseApprovalReview(candidate.body, card)
+            val review = parseApprovalReview(candidate.body, card, postedAt = candidate.postedAt)
             if (review == null) continue
             val sourceId = notificationReviewSourceId(review, candidate.postedAt, sbn.key, "approval")
-            val approval = parseApproval(candidate.body, card)?.copy(notificationPostedAt = candidate.postedAt, source = "notification")
+            val approval = parseApproval(candidate.body, card, postedAt = candidate.postedAt)?.copy(notificationPostedAt = candidate.postedAt, source = "notification")
             if (approval == null) {
                 when (enqueueReview(prefs, review.copy(notificationPostedAt = candidate.postedAt, source = "notification"), sourceId)) {
                     EnqueueResult.ADDED -> reviewQueued += 1
