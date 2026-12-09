@@ -321,4 +321,14 @@ class SmsApprovalParserTest {
         assertTrue(listOf("notification-a", "notification-b", "x").all { paymentNotificationId(it) in 100_000 until 900_000 })
         assertEquals("GS25 5,000원 승인", approvalNotificationTitle(Approval("1234", "2026-12-03T10:00:00+09:00", 5000, "GS25")))
     }
+
+    @Test
+    fun `keeps listening when an approval amount is too large or only commas (error catalog E04)`() {
+        val tooLarge = "[신한체크승인] 홍*동(4321) 08/18 19:20 (금액) 99,999,999,999원 테스트 가맹점"
+        assertNull(parseApproval(tooLarge, "4321", 2026))
+        val review = parseApprovalReview(tooLarge, "4321", 2026)
+        requireNotNull(review)
+        assertNull(review.amount)
+        assertNull(parseApproval("[신한체크승인] 홍*동(4321) 08/18 19:20 (금액) ,원 테스트 가맹점", "4321", 2026))
+    }
 }

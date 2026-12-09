@@ -143,7 +143,10 @@ internal fun parseApproval(body: String, cardLast4: String, year: Int = Calendar
     val normalized = body.replace(Regex("""\s+"""), " ").trim()
     approvalRegex.find(normalized)?.let { match ->
         if (match.groupValues[1] != cardLast4) return null
-        return Approval(match.groupValues[1], "$year-${match.groupValues[2]}-${match.groupValues[3]}T${match.groupValues[4]}:${match.groupValues[5]}:00+09:00", match.groupValues[6].replace(",", "").toInt(), match.groupValues[7].trim())
+        // An amount too large for Int or only commas used to throw and stop the listener (error catalog E04);
+        // such a notice now goes on as a review for the user to complete.
+        val amount = match.groupValues[6].replace(",", "").toIntOrNull()
+        if (amount != null) return Approval(match.groupValues[1], "$year-${match.groupValues[2]}-${match.groupValues[3]}T${match.groupValues[4]}:${match.groupValues[5]}:00+09:00", amount, match.groupValues[7].trim())
     }
 
     val review = parseApprovalReview(normalized, cardLast4, year) ?: return null
