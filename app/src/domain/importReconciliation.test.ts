@@ -79,9 +79,9 @@ describe('cross-source import reconciliation', () => {
 
 describe('duplicate check when classifying', () => {
   const registered = { id: 'manual', cardLast4: '', merchant: '쿠팡', amount: 12000, occurredAt: new Date('2026-12-03T02:29:00+09:00').toISOString(), status: 'classified' as const, bucket: 'resident' as const, category: 'food', source: 'manual' as const, evidence: [{ id: 'receipt-1', fileName: 'receipt.jpg', mimeType: 'image/jpeg', size: 1, attachedAt: '2026-12-03T03:00:00+09:00' }] };
-  const incoming = { id: 'card', cardLast4: '1234', merchant: '쿠팡(주)', amount: 12000, occurredAt: '2026-12-03T02:30:59+09:00', status: 'undecided' as const, source: 'excel' as const };
-  it('offers registered payments with the same amount within two minutes, whatever the merchant', () => {
-    const entries = [registered, incoming, { ...registered, id: 'late', occurredAt: '2026-12-03T02:33:00+09:00' }, { ...registered, id: 'amount', amount: 12001 }, { ...registered, id: 'cancelled', status: 'cancelled' as const }, { ...incoming, id: 'undecided' }, { ...registered, id: 'excluded', status: 'excluded' as const, category: undefined, bucket: undefined }];
+  const incoming = { id: 'card', cardLast4: '1234', merchant: '쿠팡(주)', amount: 12000, occurredAt: '2026-12-03T02:29:59+09:00', status: 'undecided' as const, source: 'excel' as const };
+  it('offers registered payments with the same amount within one minute, whatever the merchant', () => {
+    const entries = [registered, incoming, { ...registered, id: 'late', occurredAt: '2026-12-03T02:31:00+09:00' }, { ...registered, id: 'amount', amount: 12001 }, { ...registered, id: 'cancelled', status: 'cancelled' as const }, { ...incoming, id: 'undecided' }, { ...registered, id: 'excluded', status: 'excluded' as const, category: undefined, bucket: undefined }];
     expect(findClassifyDuplicates(entries, 'card').map((entry) => entry.id)).toEqual(['manual', 'excluded']);
     expect(findClassifyDuplicates(entries, 'missing')).toEqual([]);
   });
@@ -91,7 +91,7 @@ describe('duplicate check when classifying', () => {
     expect(merged.entries).toHaveLength(1);
     expect(merged.entries[0]).toMatchObject({ id: 'manual', status: 'classified', bucket: 'resident', category: 'food', evidence: [{ id: 'receipt-1' }] });
     expect(merged.entries[0].importOrigins?.map((origin) => origin.id)).toEqual(['card']);
-    expect(importCardTransactions(merged, [{ occurredAt: '2026-12-03T02:30:59+09:00', merchant: '쿠팡(주)', amount: 12000, approvalNumber: 'x', cardMasked: '1234', paymentStatus: '승인', cancellationStatus: '' }], '1234').duplicates).toBe(1);
+    expect(importCardTransactions(merged, [{ occurredAt: '2026-12-03T02:29:59+09:00', merchant: '쿠팡(주)', amount: 12000, approvalNumber: 'x', cardMasked: '1234', paymentStatus: '승인', cancellationStatus: '' }], '1234').duplicates).toBe(1);
   });
   it('rejects a merge that is not a classify duplicate', () => {
     const ledger = { ...createEmptyLedger(), entries: [registered, { ...incoming, amount: 5000 }] };

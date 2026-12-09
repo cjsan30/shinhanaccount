@@ -18,7 +18,7 @@ describe('undecided panel', () => {
   it('asks before classifying a payment that matches a registered one and classifies the rest', () => {
     const onClassify = vi.fn(), onMerge = vi.fn();
     const registered = { id: 'manual', cardLast4: '', merchant: '쿠팡', amount: 12000, occurredAt: '2026-12-02T17:29:00.000Z', status: 'classified' as const, bucket: 'resident' as const, category: 'food', source: 'manual' as const };
-    const incoming = { id: 'card', cardLast4: '1234', merchant: '쿠팡(주)', amount: 12000, occurredAt: '2026-12-03T02:30:00+09:00', status: 'undecided' as const, source: 'excel' as const };
+    const incoming = { id: 'card', cardLast4: '1234', merchant: '쿠팡(주)', amount: 12000, occurredAt: '2026-12-03T02:29:45+09:00', status: 'undecided' as const, source: 'excel' as const };
     const other = { ...incoming, id: 'other', merchant: '분식집', amount: 8000 };
     const { rerender } = render(<UndecidedPanel entries={[incoming, other]} allEntries={[registered, incoming, other]} items={POLICY_ITEMS} onClassify={onClassify} onExclude={vi.fn()} onMergeDuplicate={onMerge} />);
     fireEvent.click(screen.getByLabelText('분류 필요 결제 전체 선택'));

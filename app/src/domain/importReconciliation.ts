@@ -85,10 +85,10 @@ function mergeIntoExisting(ledger: Ledger, incoming: LedgerEntry, existing: Ledg
 
 /**
  * Decision 2026-12-09: before a payment in 분류 필요 is classified, registered payments with the same
- * amount within two minutes are offered as the same payment. The merchant is not compared (card,
+ * amount within one minute are offered as the same payment. The merchant is not compared (card,
  * bank and hand-entered names differ). Undecided and cancelled payments are not offered.
  */
-export const CLASSIFY_DUPLICATE_WINDOW_MS = 2 * 60_000;
+export const CLASSIFY_DUPLICATE_WINDOW_MS = 60_000;
 export function findClassifyDuplicates(entries: LedgerEntry[], targetId: string): LedgerEntry[] {
   const target = entries.find((entry) => entry.id === targetId);
   const time = target ? Date.parse(target.occurredAt) : Number.NaN;
