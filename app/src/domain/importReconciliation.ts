@@ -32,14 +32,28 @@ function pairsTopUp(left: LedgerEntry, right: LedgerEntry) {
   if (!bankSide(left) || !bankSide(right) || joined(left) || joined(right)) return false;
   return isSameTopUp(left, right) || isSameTopUp(right, left);
 }
+// A card statement row carries the card company's approval number, which tells two payments of the same
+// minute, shop and amount apart. A statement PDF has none, so the app makes one up (pdf-…) and only the
+// payment details can match those rows to what is already saved.
+const hasIssuedApprovalNumber = (origin: TransactionOrigin) => origin.kind === 'card' && /^approval-\d*-\d+$/.test(origin.id);
 export function reconcileImportedEntries(baseline: LedgerEntry[], incoming: LedgerEntry[]) {
   const entries = [...baseline];
+  const savedIds = new Set(baseline.map((entry) => entry.id));
+  // A saved payment stands for one row of an import at most: twin payments arrive as two rows.
+  const matchedByDetails = new Set<string>();
   let imported = 0, duplicates = 0, mergedUndecided = 0, mergedConfirmed = 0, reviewNeeded = 0;
   for (const raw of incoming) {
     const next = { ...raw, importOrigins: transactionOrigins(raw) };
     const normalize = (name: string) => name.toLowerCase().replace(/[\s().,]/g, '');
-    const repeat = entries.find((entry) => entry.id === next.id || (next.approvalNumber && entry.approvalNumber === next.approvalNumber && entry.cardLast4 === next.cardLast4) || (!transactionOrigins(entry).length && entry.cardLast4 === next.cardLast4 && isSameOccurredAt(entry.occurredAt, next.occurredAt) && entry.amount === next.amount && normalize(entry.merchant) === normalize(next.merchant)) || transactionOrigins(entry).some((origin) => transactionOrigins(next).some((other) => other.kind === origin.kind && other.identifierLast4 === origin.identifierLast4 && (other.id === origin.id || (isSameOccurredAt(other.occurredAt, origin.occurredAt) && other.amount === origin.amount && normalize(other.merchant) === normalize(origin.merchant))))));
-    if (repeat) { duplicates++; continue; }
+    const sameDetails = (left: Pick<LedgerEntry, 'occurredAt' | 'amount' | 'merchant'>, right: Pick<LedgerEntry, 'occurredAt' | 'amount' | 'merchant'>) => isSameOccurredAt(left.occurredAt, right.occurredAt) && left.amount === right.amount && normalize(left.merchant) === normalize(right.merchant);
+    const nextOrigins = transactionOrigins(next);
+    const sameRecord = entries.find((entry) => entry.id === next.id || (next.approvalNumber && entry.approvalNumber === next.approvalNumber && entry.cardLast4 === next.cardLast4) || transactionOrigins(entry).some((origin) => nextOrigins.some((other) => other.kind === origin.kind && other.identifierLast4 === origin.identifierLast4 && other.id === origin.id)));
+    // Rows of this same import are told apart by their numbers alone, so details are compared only with saved payments.
+    const sameDetailsRecord = sameRecord ? undefined : entries.find((entry) => savedIds.has(entry.id) && !matchedByDetails.has(entry.id) && (
+      (!transactionOrigins(entry).length && entry.cardLast4 === next.cardLast4 && sameDetails(entry, next))
+      || transactionOrigins(entry).some((origin) => nextOrigins.some((other) => other.kind === origin.kind && other.identifierLast4 === origin.identifierLast4 && !(hasIssuedApprovalNumber(origin) && hasIssuedApprovalNumber(other)) && sameDetails(other, origin)))));
+    if (sameDetailsRecord) matchedByDetails.add(sameDetailsRecord.id);
+    if (sameRecord || sameDetailsRecord) { duplicates++; continue; }
     // A pay top-up notice and its statement row are one withdrawal (decision 2026-11-26).
     const topUpMatches = entries.filter((entry) => pairsTopUp(entry, next));
     if (topUpMatches.length === 1 && incoming.filter((other) => pairsTopUp(topUpMatches[0], other)).length === 1) {
