@@ -95,6 +95,23 @@ describe('undo the latest import (decision 2026-11-18)', () => {
     expect(screen.queryByText('가져오기 결과')).not.toBeInTheDocument();
   });
 
+  it('keeps a notification payment recorded after the import when the import is undone (error catalog E02)', async () => {
+    const listeners: Record<string, () => void> = {};
+    smsBridge.addListener.mockImplementation(async (event: string, callback: () => void) => { listeners[event] = callback; return { remove: vi.fn().mockResolvedValue(undefined) }; });
+    await prepare();
+    await renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: '거래내역 가져오기' }));
+    fireEvent.click(await screen.findByRole('button', { name: '테스트 파일 가져오기' }));
+    expect(await screen.findByText('테스트 가져오기 식당')).toBeInTheDocument();
+    smsBridge.consumePendingApprovals.mockResolvedValueOnce({ items: [{ id: 'notice-after-import', cardLast4: '0000', occurredAt: '2026-11-18T11:00:00+09:00', merchant: '테스트 알림 식당', amount: 5000 }] });
+    await waitFor(() => expect(listeners.approvalReceived).toBeDefined());
+    await act(async () => { listeners.approvalReceived(); await Promise.resolve(); });
+    expect(await screen.findByText('테스트 알림 식당')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '방금 가져온 내역 되돌리기' }));
+    await waitFor(() => expect(screen.queryByText('테스트 가져오기 식당')).not.toBeInTheDocument());
+    expect(screen.getByText('테스트 알림 식당')).toBeInTheDocument();
+  });
+
   it('also removes the statement PDF the import added to 사용보고서', async () => {
     await prepare();
     await renderApp();
