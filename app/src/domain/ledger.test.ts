@@ -95,6 +95,28 @@ describe('expense ledger', () => {
     const excelLedger = importCardTransactions({ ...createInitialLedger(), entries: [] }, [transaction], '4321').ledger;
     expect(apply(excelLedger, cafe5000, POLICY_MAX_LIMITS).ledger.entries).toHaveLength(1);
   });
+  it('still recognizes an edited notification payment when the card statement arrives', () => {
+    const notice = { ...cafe5000, id: 'notification-edited', source: 'notification' as const };
+    const applied = apply({ ...createInitialLedger(), entries: [] }, notice, POLICY_MAX_LIMITS);
+    const edited = updateLedgerEntry(applied.ledger, notice.id, { merchant: '내가 고친 카페 이름', amount: 5000, occurredAt: cafe5000.occurredAt, bucket: 'studySpace', category: 'generalCafe' });
+    const row = { occurredAt: cafe5000.occurredAt, cardMasked: '432*', merchant: cafe5000.merchant, approvalNumber: '00002222', amount: cafe5000.amount, paymentStatus: '승인', cancellationStatus: '' };
+    const result = importCardTransactions(edited, [row], '4321');
+    expect(result).toMatchObject({ imported: 0, duplicates: 1 });
+    expect(result.ledger.entries).toHaveLength(1);
+    expect(result.ledger.entries[0]).toMatchObject({ merchant: '내가 고친 카페 이름', source: 'manual' });
+    expect(getSummary(result.ledger, 'studySpace', POLICY_MAX_LIMITS.studySpace).spent).toBe(5000);
+  });
+  it('keeps a bank origin when a bank statement payment is edited', () => {
+    const imported = importBankTransactions({ ...createInitialLedger(), entries: [] }, [{ source: 'bankCsv', occurredAt: '2026-07-24T18:10:00+09:00', direction: 'withdrawal', amount: 9000, summary: '체크카드', merchant: '테스트 식당', transactionId: 'bank-row-1' }], '9876');
+    const entry = imported.ledger.entries[0];
+    const edited = updateLedgerEntry(imported.ledger, entry.id, { merchant: '고친 식당', amount: 9000, occurredAt: entry.occurredAt, bucket: 'resident', category: 'food' });
+    expect(edited.entries[0].importOrigins).toEqual([expect.objectContaining({ kind: 'bank', merchant: '테스트 식당', amount: 9000 })]);
+  });
+  it('adds no origin to an entry the user typed in', () => {
+    const typed = saveAsUndecided({ ...createInitialLedger(), entries: [] }, { ...cafe5000, id: 'manual-typed', source: 'manual' });
+    const edited = updateLedgerEntry(typed.ledger, 'manual-typed', { merchant: '직접 쓴 이름', amount: 5000, occurredAt: cafe5000.occurredAt, bucket: 'studySpace', category: 'generalCafe' });
+    expect(edited.entries[0].importOrigins).toBeUndefined();
+  });
   it('does not store imported transactions outside the selected policy period', () => {
     const transaction = { occurredAt: '2026-09-10T12:00:00+09:00', cardMasked: '432*', merchant: '테스트 카페', approvalNumber: '00001112', amount: 5000, paymentStatus: '승인', cancellationStatus: '' };
     const result = importCardTransactions({ ...createInitialLedger(), entries: [] }, [transaction], '4321', '2026-09');

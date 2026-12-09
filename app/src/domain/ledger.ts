@@ -122,8 +122,12 @@ export function updateLedgerEntry(ledger: Ledger, entryId: string, patch: Editab
   if (!entry || entry.status === 'cancelled') return ledger;
   const occurredAt = new Date(patch.occurredAt);
   if (!patch.merchant.trim() || !Number.isFinite(patch.amount) || patch.amount <= 0 || Number.isNaN(occurredAt.getTime())) throw new Error('Invalid ledger entry');
+  // Keep where the payment came from as it was before the edit, so a later card or bank
+  // statement still finds it; otherwise the same payment is imported and counted twice.
+  const origins = transactionOrigins(entry);
   return { ...ledger, entries: ledger.entries.map((candidate) => candidate.id === entryId ? {
     ...candidate,
+    ...(origins.length ? { importOrigins: origins } : {}),
     merchant: patch.merchant.trim(),
     amount: Math.floor(patch.amount),
     occurredAt: occurredAt.toISOString(),
