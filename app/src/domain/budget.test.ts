@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compareOccurredAt,
+  isSameOccurredAt,
+  koreaDateTimeInput,
   POLICY_MAX_LIMITS,
   calculateBudgetSummary,
   getCrossedAlertThresholds,
@@ -89,5 +92,20 @@ describe('alert thresholds', () => {
   it('does not produce alerts when spending did not increase or the limit is invalid', () => {
     expect(getCrossedAlertThresholds(10_000, 10_000, POLICY_MAX_LIMITS.resident)).toEqual([]);
     expect(getCrossedAlertThresholds(0, 10_000, 0)).toEqual([]);
+  });
+});
+
+describe('stored payment times', () => {
+  it('compares instants, not strings, across +09:00 and UTC', () => {
+    const notice = '2026-12-02T17:36:00+09:00';
+    const manual = new Date('2026-12-03T02:29:00+09:00').toISOString(); // 2026-12-02T17:29:00.000Z
+    expect(manual.localeCompare(notice)).toBeLessThan(0); // the old string order put it on 12-02
+    expect(compareOccurredAt(manual, notice)).toBeGreaterThan(0);
+    expect(isSameOccurredAt('2026-12-03T02:29:00+09:00', manual)).toBe(true);
+  });
+
+  it('shows a stored time as the Korean date and minute', () => {
+    expect(koreaDateTimeInput('2026-12-02T17:29:00.000Z')).toBe('2026-12-03T02:29');
+    expect(koreaDateTimeInput('2026-12-02T22:32:00+09:00')).toBe('2026-12-02T22:32');
   });
 });

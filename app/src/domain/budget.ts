@@ -62,6 +62,24 @@ export function koreaDate(date: Date) {
   const { year, month, day } = getKoreaDateParts(date);
   return `${year}-${pad(month)}-${pad(day)}`;
 }
+/**
+ * Stored payment times mix Korean offsets (`+09:00`) and UTC (`Z`, from manual entry and edits),
+ * so the same instant can be two different strings. Compare instants, never the strings.
+ */
+export function compareOccurredAt(left: string, right: string) {
+  const leftTime = Date.parse(left), rightTime = Date.parse(right);
+  return Number.isNaN(leftTime) || Number.isNaN(rightTime) ? left.localeCompare(right) : leftTime - rightTime;
+}
+export function isSameOccurredAt(left: string, right: string) {
+  return compareOccurredAt(left, right) === 0;
+}
+/** Korean date and minute (`YYYY-MM-DDTHH:mm`) of a stored time, as a datetime-local input shows it. */
+export function koreaDateTimeInput(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 16);
+  const shifted = new Date(date.getTime() + 9 * 3_600_000);
+  return shifted.toISOString().slice(0, 16);
+}
 /** The first day the period can open and its fixed last day, before any deposit. */
 export function getPeriodBounds(periodKey: string) {
   const [year, month] = periodKey.split('-').map(Number);

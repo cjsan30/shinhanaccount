@@ -1,3 +1,4 @@
+import { koreaDate } from './budget';
 import type { ReceiptDetails, ReceiptMatchPayment } from './receiptMatching';
 
 const cleanAmount = (value: string) => Number(value.replace(/[^0-9]/g, ''));
@@ -59,6 +60,6 @@ export function parseReceiptOcr(text: string, year = new Date().getFullYear()): 
 /** Never selects between equal candidates: ambiguity always remains for the user. */
 export function findAutomaticReceiptMatch(details: ReceiptDetails, payments: ReceiptMatchPayment[]) {
   if (!details.date || !details.amount) return null;
-  const matches = payments.filter((payment) => payment.amount === details.amount && payment.occurredAt.slice(0, 10) === details.date);
+  const matches = payments.filter((payment) => payment.amount === details.amount && koreaDate(new Date(payment.occurredAt)) === details.date);
   return matches.length === 1 ? matches[0] : null;
 }

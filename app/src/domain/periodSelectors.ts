@@ -1,4 +1,4 @@
-import { getPolicyPeriodKey, getPolicyPeriodRange, isDateInPolicyPeriod, type BudgetKey, type PolicyPeriod } from './budget';
+import { compareOccurredAt, getPolicyPeriodKey, getPolicyPeriodRange, isDateInPolicyPeriod, type BudgetKey, type PolicyPeriod } from './budget';
 import { getCategorySpent, getSpent, getSupportAmount, isEntryInPolicyPeriod, type Ledger, type LedgerEntry } from './ledger';
 import type { AnyPolicyItemDefinition } from './policy';
 
@@ -64,7 +64,7 @@ export function selectUndecidedByPeriod(ledger: Ledger, scope: PeriodScope) {
   const undecided = ledger.entries
     .filter((entry) => entry.status === 'undecided')
     .slice()
-    .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
+    .sort((left, right) => compareOccurredAt(right.occurredAt, left.occurredAt));
   return {
     current: undecided.filter((entry) => isInPeriodScope(entry, scope)),
     previous: undecided.filter((entry) => !isInPeriodScope(entry, scope)),

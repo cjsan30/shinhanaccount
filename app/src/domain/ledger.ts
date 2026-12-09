@@ -1,4 +1,4 @@
-import { calculateBudgetSummary, getCrossedAlertThresholds, getPolicyPeriodKey, isDateInPolicyPeriod, type BudgetKey, type BudgetSummary, type PolicyPeriod } from './budget';
+import { calculateBudgetSummary, compareOccurredAt, getCrossedAlertThresholds, isSameOccurredAt, getPolicyPeriodKey, isDateInPolicyPeriod, type BudgetKey, type BudgetSummary, type PolicyPeriod } from './budget';
 import type { PaymentClassification } from './sms';
 import type { NativeApproval } from '../native/smsBridge';
 import { isImportable, type ImportedCardTransaction } from './shinhanImport';
@@ -53,7 +53,7 @@ function toEntry(payment: NativeApproval, classification: PaymentClassification)
 }
 
 function isSameTransaction(left: Pick<LedgerEntry, 'occurredAt' | 'merchant' | 'amount'>, right: Pick<LedgerEntry, 'occurredAt' | 'merchant' | 'amount'>) {
-  return left.occurredAt === right.occurredAt && left.amount === right.amount && normalizedMerchant(left.merchant) === normalizedMerchant(right.merchant);
+  return isSameOccurredAt(left.occurredAt, right.occurredAt) && left.amount === right.amount && normalizedMerchant(left.merchant) === normalizedMerchant(right.merchant);
 }
 
 function transactionToEntry(transaction: ImportedCardTransaction, cardLast4: string, classify?: (merchant: string, amount: number) => PaymentClassification): LedgerEntry {
@@ -210,14 +210,14 @@ function normalizedMerchant(value: string) { return value.toLowerCase().replace(
 export function findCancellationCandidates(ledger: Ledger, notice: CancellationNotice): CancellationMatch[] {
   const merchant = normalizedMerchant(notice.merchant);
   return ledger.entries
-    .filter((entry) => (entry.status === 'classified' || entry.status === 'undecided') && notice.amount <= getRemainingPaymentAmount(entry) && entry.occurredAt <= notice.occurredAt)
+    .filter((entry) => (entry.status === 'classified' || entry.status === 'undecided') && notice.amount <= getRemainingPaymentAmount(entry) && compareOccurredAt(entry.occurredAt, notice.occurredAt) <= 0)
     .map((entry) => {
       const sameMerchant = normalizedMerchant(entry.merchant) === merchant;
       const sameCard = Boolean(notice.cardLast4) && Boolean(entry.cardLast4) && entry.cardLast4 === notice.cardLast4;
       return { entry, score: 3 + (sameMerchant ? 4 : 0) + (sameCard ? 2 : 0), isFullCancellation: notice.amount === getRemainingPaymentAmount(entry) };
     })
     .filter((candidate) => candidate.score >= 7)
-    .sort((a, b) => b.score - a.score || b.entry.occurredAt.localeCompare(a.entry.occurredAt));
+    .sort((a, b) => b.score - a.score || compareOccurredAt(b.entry.occurredAt, a.entry.occurredAt));
 }
 export function getAutoCancellationMatch(ledger: Ledger, notice: CancellationNotice) {
   const candidates = findCancellationCandidates(ledger, notice);
@@ -242,13 +242,13 @@ export function getHistoryEntries(ledger: Ledger, through?: Date) {
   return ledger.entries
     .filter((entry) => (entry.status === 'classified' || entry.status === 'cancelled' || entry.status === 'excluded') && (!through || new Date(entry.occurredAt).getTime() <= through.getTime()))
     .slice()
-    .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt) || right.id.localeCompare(left.id));
+    .sort((left, right) => compareOccurredAt(right.occurredAt, left.occurredAt) || right.id.localeCompare(left.id));
 }
 
 export function getRecentEntries(ledger: Ledger, periodKey: string, limit = Number.POSITIVE_INFINITY, through?: Date, period?: PolicyPeriod) {
   return ledger.entries
     .filter((entry) => (entry.status === 'classified' || entry.status === 'cancelled') && isEntryInPolicyPeriod(entry, periodKey, period) && (!through || new Date(entry.occurredAt).getTime() <= through.getTime()))
     .slice()
-    .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt) || right.id.localeCompare(left.id))
+    .sort((left, right) => compareOccurredAt(right.occurredAt, left.occurredAt) || right.id.localeCompare(left.id))
     .slice(0, limit);
 }

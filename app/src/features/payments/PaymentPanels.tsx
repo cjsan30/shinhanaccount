@@ -1,4 +1,4 @@
-import type { BudgetKey } from '../../domain/budget';
+import { koreaDate, koreaDateTimeInput, type BudgetKey } from '../../domain/budget';
 import { findCancellationCandidates, getRemainingPaymentAmount, getSupportAmount, type Ledger, type LedgerEntry } from '../../domain/ledger';
 import { POLICY_ITEMS } from '../../domain/policy';
 import type { NativeCancellation } from '../../native/smsBridge';
@@ -65,7 +65,7 @@ export function PaymentEdit({ entry, onSave }: PaymentEditProps) {
   };
   return <>
     <p>수정한 내역은 수동 입력 내역으로 기록됩니다.</p>
-    <label>결제일시<input id="edit-occurred-at" aria-label="수정 결제일시" type="datetime-local" onClick={(event) => event.currentTarget.showPicker?.()} defaultValue={entry.occurredAt.slice(0, 16)} /></label>
+    <label>결제일시<input id="edit-occurred-at" aria-label="수정 결제일시" type="datetime-local" onClick={(event) => event.currentTarget.showPicker?.()} defaultValue={koreaDateTimeInput(entry.occurredAt)} /></label>
     <label>상호명<input id="edit-merchant" aria-label="수정 상호명" defaultValue={entry.merchant} /></label>
     <label>금액<input id="edit-amount" aria-label="수정 금액" type="number" inputMode="numeric" min="1" defaultValue={entry.amount} /></label>
     <label>분류<select id="edit-category" aria-label="수정 분류" defaultValue={POLICY_ITEMS.find((item) => item.ledgerCategories.includes(String(entry.category)))?.key ?? 'food'}>{POLICY_ITEMS.map((item) => <option key={item.key} value={item.key}>{item.bucket === 'resident' ? '정주비' : '학습공간비'} · {item.label}</option>)}</select></label>
@@ -80,7 +80,7 @@ export function PaymentDelete({ entry, onConfirm }: PaymentDeleteProps) {
   if (!entry) return <p>삭제할 결제가 없습니다.</p>;
   return <>
     <p>삭제하면 이 앱의 결제 내역과 예산 사용액에서 제거됩니다. <br />카드사·은행 원본 내역은 삭제되지 않습니다.</p>
-    <div className="item"><strong>{entry.merchant}</strong><span>{entry.occurredAt.slice(0, 10)} · {won(entry.amount)}</span></div>
+    <div className="item"><strong>{entry.merchant}</strong><span>{koreaDate(new Date(entry.occurredAt))} · {won(entry.amount)}</span></div>
     <button className="sheet-action danger-action" onClick={onConfirm}>결제 내역 삭제</button>
   </>;
 }
@@ -119,7 +119,7 @@ export function CancellationReview({ ledger, notices, onConfirm }: CancellationR
         <strong>{notice.merchant} · {won(notice.amount)}</strong>
         <small>취소 알림 {new Date(notice.occurredAt).toLocaleString('ko-KR')}</small>
         <div>
-          {candidates.map(({ entry }) => <button key={entry.id} className="sheet-action secondary-action" onClick={() => onConfirm(notice, entry)}>{entry.merchant} · {entry.occurredAt.slice(0, 16).replace('T', ' ')} · {notice.amount === getRemainingPaymentAmount(entry) ? '전체 취소' : `부분 취소 ${won(notice.amount)}`}</button>)}
+          {candidates.map(({ entry }) => <button key={entry.id} className="sheet-action secondary-action" onClick={() => onConfirm(notice, entry)}>{entry.merchant} · {koreaDateTimeInput(entry.occurredAt).replace('T', ' ')} · {notice.amount === getRemainingPaymentAmount(entry) ? '전체 취소' : `부분 취소 ${won(notice.amount)}`}</button>)}
           {!candidates.length && <small>일치하는 결제가 없습니다. <br />카드사 내역을 확인한 뒤 결제 상세에서 직접 취소 처리할 수 있습니다.</small>}
         </div>
       </article>;

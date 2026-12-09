@@ -106,3 +106,10 @@ describe('cancellation review', () => {
     expect(screen.getByText('확인할 취소 알림이 없습니다.')).toBeInTheDocument();
   });
 });
+
+describe('payment edit time', () => {
+  it('opens a payment entered by hand (stored in UTC) at its Korean time, so saving unchanged keeps the time', () => {
+    render(<PaymentEdit entry={entry({ occurredAt: '2026-12-02T17:29:00.000Z' })} onSave={vi.fn()} />);
+    expect(screen.getByLabelText('수정 결제일시')).toHaveValue('2026-12-03T02:29');
+  });
+});

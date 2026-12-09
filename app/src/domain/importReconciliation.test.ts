@@ -4,6 +4,12 @@ import { resolveImportDuplicate } from './importReconciliation';
 const card = (id = '123', time = '12:00:00') => ({ occurredAt: `2026-09-20T${time}+09:00`, merchant: '메가커피', amount: 2700, approvalNumber: id, cardMasked: '1234', paymentStatus: '승인', cancellationStatus: '' });
 const bank = (id = 'b1', summary = '체크카드', time = '12:00:23') => ({ source: 'bankCsv' as const, occurredAt: `2026-09-20T${time}+09:00`, merchant: '네이버페이', amount: 2700, transactionId: id, direction: 'withdrawal' as const, summary });
 describe('cross-source import reconciliation', () => {
+  it('treats a card row as a repeat of the same payment entered by hand and stored in UTC', () => {
+    const manual = { id: 'manual-1', cardLast4: '1234', occurredAt: new Date('2026-09-20T12:00:00+09:00').toISOString(), amount: 2700, merchant: '메가커피', status: 'classified' as const, bucket: 'resident' as const, category: 'food', source: 'manual' as const };
+    const result = importCardTransactions({ ...createEmptyLedger(), entries: [manual] }, [card()], '1234');
+    expect(result.duplicates).toBe(1);
+    expect(result.ledger.entries).toHaveLength(1);
+  });
   it('merges differing names and seconds into an existing undecided entry in both import orders', () => {
     const first = importCardTransactions(createEmptyLedger(), [card()], '1234');
     const merged = importBankTransactions(first.ledger, [bank()], '6789');
