@@ -29,12 +29,9 @@ describe('statement mask blocks', () => {
     ]);
   });
 
-  it('starts a new block where the reason changes', () => {
-    const result = groupStatementMaskBlocks(rows, new Map([['outside', '정책 기간 외 내역'], ['deposit', '입금 내역 제외'], ['business', '입금 내역 제외']]));
-    expect(result).toEqual([
-      { firstIndex: 0, lastIndex: 0, label: '정책 기간 외 내역' },
-      { firstIndex: 1, lastIndex: 2, label: '입금 내역 제외' },
-    ]);
+  it('keeps mixed reasons in one block labelled as excluded from submission', () => {
+    const result = groupStatementMaskBlocks(rows, new Map([['outside', '사업 무관 제외'], ['deposit', '입금 내역 제외'], ['business', '사업 무관 제외']]));
+    expect(result).toEqual([{ firstIndex: 0, lastIndex: 2, label: '제출 제외' }]);
   });
 
   it('does not merge across a visible transaction', () => {
@@ -103,8 +100,8 @@ describe('row masks', () => {
     expect(masks.map(({ y, height, label }) => ({ y, height, label }))).toEqual([{ y: 100, height: 40, label: '입금 내역 제외' }, { y: 180, height: 40, label: '사업 무관 제외' }]);
     const merged = planStatementRowMasks(layoutRows, new Map([['top', '사업 무관 제외'], ['middle', '사업 무관 제외']]), 1, page, geometry);
     expect(merged).toEqual([{ x: 30, y: 100, width: 510, height: 80, label: '사업 무관 제외' }]);
-    const split = planStatementRowMasks(layoutRows, new Map([['top', '입금 내역 제외'], ['middle', '사업 무관 제외']]), 1, page, geometry);
-    expect(split.map(({ y, height, label }) => ({ y, height, label }))).toEqual([{ y: 100, height: 40, label: '입금 내역 제외' }, { y: 140, height: 40, label: '사업 무관 제외' }]);
+    const mixed = planStatementRowMasks(layoutRows, new Map([['top', '입금 내역 제외'], ['middle', '사업 무관 제외']]), 1, page, geometry);
+    expect(mixed).toEqual([{ x: 30, y: 100, width: 510, height: 80, label: '제출 제외' }]);
   });
 
   it('falls back to row midpoints and the fixed table columns without a grid', () => {
