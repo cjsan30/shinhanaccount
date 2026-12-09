@@ -45,7 +45,7 @@ describe('backup export', () => {
     render(<BackupRestore {...props} />);
     fireEvent.change(screen.getByLabelText('백업 비밀번호'), { target: { value: 'password1' } });
     fireEvent.click(screen.getByRole('button', { name: '암호화 백업 저장' }));
-    await waitFor(() => expect(props.notify).toHaveBeenCalledWith(expect.stringContaining('저장하지 못했습니다')));
+    await waitFor(() => expect(props.notify).toHaveBeenCalledWith('백업 파일을 저장하지 못했습니다. 저장 공간을 확인해 주세요.'));
   });
 
   it('keeps the workflow recoverable when encryption fails before saving', async () => {
@@ -53,7 +53,8 @@ describe('backup export', () => {
     render(<BackupRestore {...props} />);
     fireEvent.change(screen.getByLabelText('백업 비밀번호'), { target: { value: 'password1' } });
     fireEvent.click(screen.getByRole('button', { name: '암호화 백업 저장' }));
-    await waitFor(() => expect(props.notify).toHaveBeenCalledWith(expect.stringContaining('저장하지 못했습니다')));
+    await waitFor(() => expect(props.notify).toHaveBeenCalledWith('백업 파일을 만들지 못했습니다. 다시 시도해 주세요.'));
+    expect(props.notify).not.toHaveBeenCalledWith(expect.stringContaining('저장 공간'));
     expect(saveFile).not.toHaveBeenCalled();
   });
 
