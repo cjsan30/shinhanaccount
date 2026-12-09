@@ -4,11 +4,11 @@ import { detectStatementTableGeometry, findStatementCell, type PixelImage } from
 /** A white canvas on which dark table rules can be drawn, like a rendered Shinhan PDF page. */
 function canvas(width: number, height: number) {
   const data = new Uint8ClampedArray(width * height * 4).fill(255);
-  const dark = (x: number, y: number) => { const offset = (y * width + x) * 4; data[offset] = 20; data[offset + 1] = 20; data[offset + 2] = 20; };
+  const dark = (x: number, y: number, tone = 20) => { const offset = (y * width + x) * 4; data[offset] = tone; data[offset + 1] = tone; data[offset + 2] = tone; };
   return {
     image: { width, height, data } as PixelImage,
-    hline: (y: number, from: number, to: number) => { for (let x = from; x <= to; x += 1) dark(x, y); },
-    vline: (x: number, from: number, to: number) => { for (let y = from; y <= to; y += 1) dark(x, y); },
+    hline: (y: number, from: number, to: number, tone?: number) => { for (let x = from; x <= to; x += 1) dark(x, y, tone); },
+    vline: (x: number, from: number, to: number, tone?: number) => { for (let y = from; y <= to; y += 1) dark(x, y, tone); },
   };
 }
 
@@ -49,6 +49,13 @@ describe('statement table geometry', () => {
     const page = canvas(620, 300);
     page.hline(140, 30, 540);
     expect(detectStatementTableGeometry(page.image, 1, [180, 140])).toBeUndefined();
+  });
+
+  it('reads grey rules and ends a table without side borders where its rules end', () => {
+    const page = canvas(620, 300);
+    for (const y of [100, 140, 180]) page.hline(y, 36, 559, 170);
+    for (const x of [40, 41, 42, 44, 46]) { page.vline(x, 112, 128); page.vline(x, 152, 168); } // a date column near the left edge
+    expect(detectStatementTableGeometry(page.image, 1, [180, 140])).toEqual({ left: 36, right: 559, horizontalLines: [100, 140, 180] });
   });
 
   it('scales the search window with the render scale', () => {
