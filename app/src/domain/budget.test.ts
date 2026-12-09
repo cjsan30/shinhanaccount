@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   compareOccurredAt,
+  fromKoreaDateTimeInput,
+  koreaTimeOfDay,
   isSameOccurredAt,
   koreaDateTimeInput,
   POLICY_MAX_LIMITS,
@@ -53,6 +55,19 @@ describe('dates before a policy period', () => {
     expect(isDateBeforePolicyPeriod(new Date('2026-10-11T00:00:00+09:00'), '2026-10')).toBe(false);
     expect(isDateBeforePolicyPeriod(new Date('2026-11-10T12:00:00+09:00'), '2026-10')).toBe(false);
     expect(isDateBeforePolicyPeriod(new Date('invalid'), '2026-10')).toBe(false);
+  });
+});
+
+describe('Korea time in date and time inputs', () => {
+  it('reads an input value as Korea time and turns it back into the same value', () => {
+    const stored = fromKoreaDateTimeInput('2026-12-10T02:30').toISOString();
+    expect(stored).toBe('2026-12-09T17:30:00.000Z');
+    expect(koreaDateTimeInput(stored)).toBe('2026-12-10T02:30');
+    expect(fromKoreaDateTimeInput('2026-12-10T02:30:45').toISOString()).toBe('2026-12-09T17:30:45.000Z');
+  });
+  it('gives the Korea time of day of a stored time', () => {
+    expect(koreaTimeOfDay('2026-12-09T17:30:15.000Z')).toBe('02:30:15');
+    expect(koreaTimeOfDay('not a date')).toBe('');
   });
 });
 

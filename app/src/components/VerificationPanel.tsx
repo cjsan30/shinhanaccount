@@ -19,7 +19,7 @@ type Props = {
   notify: (message: string) => void;
 };
 
-const formatTime = (value?: string) => value ? new Date(value).toLocaleString('ko-KR') : '아직 확정하지 않음';
+const formatTime = (value?: string) => value ? new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : '아직 확정하지 않음';
 
 export function VerificationPanel(props: Props) {
   const [notes, setNotes] = useState<Record<string, string>>({});

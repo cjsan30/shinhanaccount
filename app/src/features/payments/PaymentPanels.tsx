@@ -25,7 +25,7 @@ export function PaymentDetail({ entry, merchantAlias, categoryNames, inActivePer
     <div className="payment-detail__hero">
       <strong>{merchantAlias || entry.merchant}</strong>
       {merchantAlias && <small>원본 결제처 · {entry.merchant}</small>}
-      <span>{new Date(entry.occurredAt).toLocaleString('ko-KR', { dateStyle: 'long', timeStyle: 'short' })}</span>
+      <span>{new Date(entry.occurredAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'long', timeStyle: 'short' })}</span>
       <b>{won(entry.amount)}</b>
       <small>지원금 반영 {won(getSupportAmount(entry))}</small>
       {entry.supportAmountReviewRequired && entry.status !== 'cancelled' && (entry.supportAmountReviewReason === 'amountChanged'
