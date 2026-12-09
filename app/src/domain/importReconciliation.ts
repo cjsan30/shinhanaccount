@@ -1,4 +1,5 @@
 import type { Ledger, LedgerEntry } from './ledger';
+import { isSameOccurredAt } from './budget';
 import { isSameTopUp, isTopUpEntry } from './payTopUp';
 
 export type TransactionOrigin = { id: string; kind: 'card' | 'bank'; identifierLast4: string; merchant: string; occurredAt: string; amount: number; summary?: string };
@@ -37,7 +38,7 @@ export function reconcileImportedEntries(baseline: LedgerEntry[], incoming: Ledg
   for (const raw of incoming) {
     const next = { ...raw, importOrigins: transactionOrigins(raw) };
     const normalize = (name: string) => name.toLowerCase().replace(/[\s().,]/g, '');
-    const repeat = entries.find((entry) => entry.id === next.id || (next.approvalNumber && entry.approvalNumber === next.approvalNumber && entry.cardLast4 === next.cardLast4) || (!transactionOrigins(entry).length && entry.cardLast4 === next.cardLast4 && entry.occurredAt === next.occurredAt && entry.amount === next.amount && normalize(entry.merchant) === normalize(next.merchant)) || transactionOrigins(entry).some((origin) => transactionOrigins(next).some((other) => other.kind === origin.kind && other.identifierLast4 === origin.identifierLast4 && (other.id === origin.id || (other.occurredAt === origin.occurredAt && other.amount === origin.amount && normalize(other.merchant) === normalize(origin.merchant))))));
+    const repeat = entries.find((entry) => entry.id === next.id || (next.approvalNumber && entry.approvalNumber === next.approvalNumber && entry.cardLast4 === next.cardLast4) || (!transactionOrigins(entry).length && entry.cardLast4 === next.cardLast4 && isSameOccurredAt(entry.occurredAt, next.occurredAt) && entry.amount === next.amount && normalize(entry.merchant) === normalize(next.merchant)) || transactionOrigins(entry).some((origin) => transactionOrigins(next).some((other) => other.kind === origin.kind && other.identifierLast4 === origin.identifierLast4 && (other.id === origin.id || (isSameOccurredAt(other.occurredAt, origin.occurredAt) && other.amount === origin.amount && normalize(other.merchant) === normalize(origin.merchant))))));
     if (repeat) { duplicates++; continue; }
     // A pay top-up notice and its statement row are one withdrawal (decision 2026-11-26).
     const topUpMatches = entries.filter((entry) => pairsTopUp(entry, next));

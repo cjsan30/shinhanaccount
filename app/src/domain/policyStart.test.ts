@@ -37,6 +37,12 @@ describe('deposit start', () => {
     expect(getPaymentsOnDate(day, '2026-12-13').map((item) => item.id)).toEqual(['early', 'late']);
   });
 
+  it('orders a manual payment stored in UTC by its real time', () => {
+    // 10:30 KST typed by hand is stored as 01:30Z, which as a string sorts before 09:00+09:00.
+    const mixed = ledger(entry('late', '2026-12-13T15:10:00+09:00'), entry('manual', '2026-12-13T01:30:00.000Z'), entry('early', '2026-12-13T09:00:00+09:00'));
+    expect(getPaymentsOnDate(mixed, '2026-12-13').map((item) => item.id)).toEqual(['early', 'manual', 'late']);
+  });
+
   it('starts at the chosen first payment', () => {
     expect(resolveDepositStart(day, '2026-12-13', { entryId: 'late' })).toEqual({ status: 'deposited', depositDate: '2026-12-13', startAt: new Date('2026-12-13T15:10:00+09:00').toISOString() });
   });

@@ -2,6 +2,7 @@ import { CaretLeft, CaretRight } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import { getSupportAmount, type LedgerEntry } from '../domain/ledger';
 import { getPaymentAmountDisplay } from '../domain/paymentAmountDisplay';
+import { compareOccurredAt } from '../domain/budget';
 import { SwipeDeleteRow } from './SwipeDeleteRow';
 
 const PAGE_SIZE = 10;
@@ -23,10 +24,10 @@ export function PaymentHistory({ entries, categoryNames, filterOptions, isEntryI
   const setCategory = (category: string) => change({ category, page: 0 });
   const setSort = (sort: Sort) => change({ sort, page: 0 });
   const filteredEntries = useMemo(() => entries.filter((entry) => (category === 'all' || entry.category === category) && (period === 'all' || isEntryInActivePeriod(entry)) && (!query.trim() || [entry.merchant, displayMerchant(entry), String(entry.amount), String(getSupportAmount(entry))].some((value) => value.toLowerCase().includes(query.trim().toLowerCase().replaceAll(',', ''))))).slice().sort((left, right) => {
-    if (sort === 'oldest') return left.occurredAt.localeCompare(right.occurredAt) || left.id.localeCompare(right.id);
-    if (sort === 'amount-desc') return getPaymentAmountDisplay(right).primaryAmount - getPaymentAmountDisplay(left).primaryAmount || right.occurredAt.localeCompare(left.occurredAt);
-    if (sort === 'amount-asc') return getPaymentAmountDisplay(left).primaryAmount - getPaymentAmountDisplay(right).primaryAmount || right.occurredAt.localeCompare(left.occurredAt);
-    return right.occurredAt.localeCompare(left.occurredAt) || right.id.localeCompare(left.id);
+    if (sort === 'oldest') return compareOccurredAt(left.occurredAt, right.occurredAt) || left.id.localeCompare(right.id);
+    if (sort === 'amount-desc') return getPaymentAmountDisplay(right).primaryAmount - getPaymentAmountDisplay(left).primaryAmount || compareOccurredAt(right.occurredAt, left.occurredAt);
+    if (sort === 'amount-asc') return getPaymentAmountDisplay(left).primaryAmount - getPaymentAmountDisplay(right).primaryAmount || compareOccurredAt(right.occurredAt, left.occurredAt);
+    return compareOccurredAt(right.occurredAt, left.occurredAt) || right.id.localeCompare(left.id);
   }), [category, entries, sort, query, period, isEntryInActivePeriod, displayMerchant]);
   const pageCount = Math.max(1, Math.ceil(filteredEntries.length / PAGE_SIZE));
   const page = Math.min(requestedPage, pageCount - 1);

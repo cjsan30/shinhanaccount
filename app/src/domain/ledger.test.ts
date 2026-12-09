@@ -161,6 +161,14 @@ describe('expense ledger', () => {
     expect(getAutoCancellationMatch(approved, notice)?.id).toContain('2026-07-24');
     expect(getAutoCancellationMatch(approved, { ...notice, merchant: '다른 상호' })).toBeNull();
   });
+  it('orders history and cancellation candidates by real time when a manual payment is stored in UTC', () => {
+    // A notice stores 17:36+09:00; a payment completed by hand at 02:29 the next day stores 17:29Z.
+    const notice = apply({ ...createInitialLedger(), entries: [] }, { ...cafe5000, id: 'notice', occurredAt: '2026-12-02T17:36:00+09:00' }, POLICY_MAX_LIMITS);
+    const manual = apply(notice.ledger, { ...cafe5000, id: 'manual', occurredAt: new Date('2026-12-03T02:29:00+09:00').toISOString() }, POLICY_MAX_LIMITS);
+    expect(getHistoryEntries(manual.ledger).map((entry) => entry.occurredAt)).toEqual(['2026-12-02T17:29:00.000Z', '2026-12-02T17:36:00+09:00']);
+    // A cancellation at 01:00 on 12-03 cannot cancel the payment made later at 02:29.
+    expect(findCancellationCandidates(manual.ledger, { ...cafe5000, occurredAt: '2026-12-03T01:00:00+09:00' }).map(({ entry }) => entry.occurredAt)).toEqual(['2026-12-02T17:36:00+09:00']);
+  });
   it('does not auto-cancel when two exact historical payments are possible', () => {
     const first = apply({ ...createInitialLedger(), entries: [] }, { ...cafe5000, id: 'first' }, POLICY_MAX_LIMITS);
     const second = apply(first.ledger, { ...cafe5000, id: 'second', occurredAt: '2026-07-24T18:58:00+09:00' }, POLICY_MAX_LIMITS);

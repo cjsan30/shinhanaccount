@@ -12,7 +12,7 @@ import { getReportReadiness } from '../../domain/reportReadiness';
 import { addLostReceiptLinks, isEvidenceNotFound, pendingLostReceiptLinks } from '../../domain/lostEvidence';
 import { loadLostReceiptLinks, saveLostReceiptLinks } from '../../native/lostReceiptLinksStore';
 import { getMaskedAccountLast4, parseShinhanBankPdfExport } from '../../domain/shinhanBankImport';
-import type { PolicyPeriod } from '../../domain/budget';
+import { compareOccurredAt, type PolicyPeriod } from '../../domain/budget';
 import { isValidReceiptDate } from '../../domain/receiptOcr';
 import { addRasterPages, assembleEvidencePdf } from './pipeline/assemble';
 import { compressImage, pdfPages, recognizeReceiptDetails, resolvedReceiptPatch } from './pipeline/render';
@@ -404,7 +404,7 @@ export function EvidenceExport({ helpRequest = 0, reportEvidence, onReportEviden
     const receipts = reportEvidence.filter((item) => item.section === 'receipt').sort((a, b) => a.order - b.order);
     const receiptFor = (entryId: string) => receipts.find((item) => item.linkedEntryId === entryId);
     const receiptNumber = (id: string) => receipts.findIndex((item) => item.id === id) + 1;
-    const newest = (left: LedgerEntry, right: LedgerEntry) => right.occurredAt.localeCompare(left.occurredAt);
+    const newest = (left: LedgerEntry, right: LedgerEntry) => compareOccurredAt(right.occurredAt, left.occurredAt);
     const missing = [...readiness.missingReceipts].sort(newest);
     const linked = payments.filter((payment) => receiptFor(payment.id)).sort(newest);
     const rows = [...missing.map((payment) => ({ payment, receipt: undefined as ReportEvidenceRecord | undefined })), ...(overviewMissingOnly ? [] : linked.map((payment) => ({ payment, receipt: receiptFor(payment.id) })))];

@@ -1,3 +1,5 @@
+import { compareOccurredAt } from './budget';
+
 export type ReceiptMatchPayment = { id: string; occurredAt: string; amount: number; merchant: string };
 export type ReceiptDetails = { date?: string; amount?: number; merchant?: string };
 export type ReceiptCandidate = { payment: ReceiptMatchPayment; score: number; reason: string };
@@ -24,5 +26,5 @@ export function findReceiptCandidates(receipt: ReceiptDetails, payments: Receipt
     // is always true, so require an actual merchant token before boosting a match.
     const merchantMatches = receiptMerchant.length > 0 && normalized(payment.merchant).includes(receiptMerchant);
     return [{ payment, score: (difference === 0 ? 8 : 4) + (merchantMatches ? 2 : 0), reason: `${difference === 0 ? '같은 날짜' : '자정 경계 날짜'} · 금액 일치${merchantMatches ? ' · 결제처 유사' : ''}` }];
-  }).sort((left, right) => right.score - left.score || right.payment.occurredAt.localeCompare(left.payment.occurredAt));
+  }).sort((left, right) => right.score - left.score || compareOccurredAt(right.payment.occurredAt, left.payment.occurredAt));
 }
