@@ -14,9 +14,13 @@ export function BackupRestore({ ledger, policyBook, merchantRules, onRestore, no
   const download = async () => {
     const reason = validateBackupPassphrase(exportPassword);
     if (reason) return notify(reason);
+    // Making the encrypted file and writing it out fail for different reasons, so each gets its own message (decision 2026-12-10).
+    let bytes: Uint8Array;
     try {
       const blob = await encryptBackup({ format: 'shinhanhae-backup', version: 1, exportedAt: new Date().toISOString(), ledger, policyBook, merchantRules }, exportPassword);
-      const bytes = new Uint8Array(await blob.arrayBuffer());
+      bytes = new Uint8Array(await blob.arrayBuffer());
+    } catch { notify('백업 파일을 만들지 못했습니다. 다시 시도해 주세요.'); return; }
+    try {
       const result = await saveFile('shinhanhae_backup.shb', bytes, 'application/octet-stream');
       setExportPassword('');
       notify(`${result.fileName}을 ${result.relativePath}에 저장했습니다.`);
