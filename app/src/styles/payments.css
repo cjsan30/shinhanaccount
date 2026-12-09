@@ -1042,6 +1042,21 @@
   color: #e4f5f2;
 }
 
+.classify-duplicate-review>.classify-duplicate-review__match {
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin-bottom: 12px;
+}
+
+.classify-duplicate-review>div:last-child {
+  grid-template-columns: 1fr;
+}
+
+.classify-duplicate-review .classify-duplicate-review__match button {
+  background: #a3e7dd;
+  color: #10282e;
+}
+
 .import-merge-summary {
   padding: 14px;
   margin-bottom: 12px;
