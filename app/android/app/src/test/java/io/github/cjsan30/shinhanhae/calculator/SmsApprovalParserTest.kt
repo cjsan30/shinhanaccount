@@ -2,6 +2,7 @@ package io.github.cjsan30.shinhanhae.calculator
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -168,6 +169,27 @@ class SmsApprovalParserTest {
     @Test
     fun `does not treat account transfer notice as approval`() {
         assertNull(parseApprovalReview("""[신한체크승인] 홍*동(4321) 출금 1,230원""", "4321", 2026))
+    }
+
+    @Test
+    fun `accepts an approval whose merchant name holds a bank word`() {
+        val body = """[신한체크승인] 홍*동(4321) 12/09 19:30 (금액)23,000원 테스트이자카야"""
+        assertNotNull(parseApprovalReview(body, "4321", 2026))
+        val approval = requireNotNull(parseApproval(body, "4321", 2026))
+        assertEquals(23000, approval.amount)
+        assertEquals("테스트이자카야", approval.merchant)
+    }
+
+    @Test
+    fun `accepts a labelled approval whose merchant name holds a bank or refund word`() {
+        val body = """[신한체크승인] 홍*동(4321) - 승인일시: 12/09 19:30 - 승인금액: 8,000원 - 가맹점명: 입금환불없는식당"""
+        assertNotNull(parseApprovalReview(body, "4321", 2026))
+        assertEquals("입금환불없는식당", requireNotNull(parseApproval(body, "4321", 2026)).merchant)
+    }
+
+    @Test
+    fun `still rejects a bank word outside the merchant name`() {
+        assertNull(parseApprovalReview("""[신한체크승인] 홍*동(4321) - 승인일시: 12/09 19:30 - 출금금액: 8,000원 - 가맹점명: 씨유""", "4321", 2026))
     }
 
     @Test

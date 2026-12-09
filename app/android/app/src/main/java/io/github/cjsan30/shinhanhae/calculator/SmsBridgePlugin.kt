@@ -197,7 +197,11 @@ private fun singleField(regex: Regex, normalized: String, transform: (MatchResul
 
 internal fun parseApprovalReview(body: String, cardLast4: String, year: Int = Calendar.getInstance().get(Calendar.YEAR)): ApprovalReview? {
     val normalized = body.replace(Regex("""\s+"""), " ").trim()
-    if (normalized.isBlank() || bankNoticeRegex.containsMatchIn(normalized) || normalized.contains("취소") || normalized.contains("환불")) return null
+    // Screen for bank or cancellation words outside the merchant name: a shop called "OO이자카야" is still a payment.
+    val merchantText = approvalRegex.find(normalized)?.groupValues?.get(7)?.trim()
+        ?: singleField(approvalMerchantRegex, normalized) { it.groupValues[1].trim() }
+    val screened = merchantText?.let { normalized.replace(it, " ") } ?: normalized
+    if (normalized.isBlank() || bankNoticeRegex.containsMatchIn(screened) || screened.contains("취소") || screened.contains("환불")) return null
     val directMarker = normalized.contains("[신한체크승인]") || normalized.contains("[신한승인]")
     val matchedCard = (if (directMarker) approvalCardRegex else genericCardLast4Regex)
         .findAll(normalized).map { it.groupValues[1] }.distinct().singleOrNull() ?: return null
