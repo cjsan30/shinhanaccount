@@ -10,6 +10,7 @@ import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNati
 import { createImportUndo, undoImport, type ImportUndo } from './domain/importUndo';
 import { saveOnLatest } from './features/payments/saveOnLatest';
 import { parseWholeWonAmount } from './domain/amountInput';
+import { ensureListenerConnected } from './native/listenerConnection';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
@@ -170,6 +171,7 @@ function App() {
   const [forceStopRecovery, setForceStopRecovery] = useState(false);
   const [forceStopRecoveryEventId, setForceStopRecoveryEventId] = useState('');
   const [paymentAlertsEnabled, setPaymentAlertsEnabled] = useState(false);
+  const [listenerDisconnected, setListenerDisconnected] = useState(false);
   const [budgetAlertsEnabled, setBudgetAlertsEnabled] = useState(false);
   // The policy changes only with the plan book or the period, not with every render or minute tick; a new
   // object each time re-sent budget state and widget data and re-registered the approval listener (error catalog E12).
@@ -200,6 +202,9 @@ function App() {
     ]);
     setPaymentAlertsEnabled(payment.granted);
     setBudgetAlertsEnabled(budget.granted);
+    // Allowed access is not enough: Android may stop handing notices over; ask it to connect again first (E20).
+    const connection = await ensureListenerConnected(SmsBridge, (ms) => new Promise((resolve) => window.setTimeout(resolve, ms))).catch(() => 'off' as const);
+    setListenerDisconnected(connection === 'disconnected');
   }, [nativePlatform]);
   useEffect(() => { ledgerRef.current = ledger; }, [ledger]);
   useEffect(() => { policyBookRef.current = policyBook; }, [policyBook]);
@@ -889,6 +894,8 @@ function App() {
       status={dashboardStatus}
       period={activePolicy.confirmed && policyBook.mode !== 'not-applicant' && !dashboardStatus ? { label: `${shortDate(periodRange.start)} ~ ${shortDate(periodRange.end)}`, onOpen: () => { setPlanEditing(false); setPlanAdjusting(false); policyDraft.clear(); setPanel('plan'); } } : undefined}
       forceStopRecovery={forceStopRecovery && card.length === 4 && paymentAlertsEnabled}
+      listenerDisconnected={listenerDisconnected}
+      onReconnectListener={() => { void SmsBridge.openNotificationListenerSettings().then(() => show('신청해 계산기를 껐다가 다시 켜 주세요.')).catch(() => show('이 기능은 Android 앱에서 사용할 수 있습니다.')); }}
       onOpenHelp={() => setAppGuideOpen(true)}
       onImportTransactions={() => { setInitialImportRoute(false); setPanel('import'); }}
       onOpenSettings={openSettings}
