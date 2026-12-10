@@ -100,6 +100,14 @@ public class SupportWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    /**
+     * The message gets a layout of its own. A launcher reuses the drawn widget when the layout is the same and
+     * only applies the new texts, so the old amounts stayed beside the message on the device (2026-12-10).
+     */
+    static int layoutToShow(boolean showsAmounts, int sizeLayout) {
+        return showsAmounts ? sizeLayout : R.layout.widget_policy_required;
+    }
+
     static int layoutForSize(int widthDp, int heightDp) {
         if (widthDp < 110) return R.layout.widget_1x1;
         if (widthDp < 220) return R.layout.widget_2x1;
@@ -121,9 +129,10 @@ public class SupportWidgetProvider extends AppWidgetProvider {
         int studyLimit = prefs.getInt("studyLimit", 0);
         int studySpent = prefs.getInt("studySpent", 0);
         int undecided = prefs.getInt("undecidedCount", 0);
-        RemoteViews views = new RemoteViews(context.getPackageName(), layout);
         // After the period ends the widget shows what the app shows for a new period without a confirmed plan.
-        if (!ready || isPeriodOver(prefs.getLong("periodEndsAt", 0L), System.currentTimeMillis())) {
+        boolean showsAmounts = ready && !isPeriodOver(prefs.getLong("periodEndsAt", 0L), System.currentTimeMillis());
+        RemoteViews views = new RemoteViews(context.getPackageName(), layoutToShow(showsAmounts, layout));
+        if (!showsAmounts) {
             views.setTextViewText(R.id.widget_title, POLICY_REQUIRED);
             views.setOnClickPendingIntent(R.id.widget_root, launchIntent(context));
             return views;
