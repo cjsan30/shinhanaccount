@@ -468,11 +468,11 @@ private fun ensurePaymentChannel(context: Context): String {
     return channelId
 }
 
-private fun canPostNotifications(context: Context) =
+internal fun canPostNotifications(context: Context) =
     android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-private fun openAppIntent(context: Context, requestCode: Int): PendingIntent? {
+internal fun openAppIntent(context: Context, requestCode: Int): PendingIntent? {
     val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
         addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     } ?: return null
@@ -621,6 +621,27 @@ class SmsBridgePlugin : Plugin() {
     @com.getcapacitor.PluginMethod
     fun getNotificationAccessStatus(call: PluginCall) {
         call.resolve(JSObject().put("granted", NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)))
+    }
+
+    /** `connected`: Android is handing notices to the app now, not only showing access as allowed (error catalog E20). */
+    @com.getcapacitor.PluginMethod
+    fun getNotificationListenerStatus(call: PluginCall) {
+        call.resolve(JSObject().put("granted", notificationAccessGranted(context)).put("connected", ShinhanMessageNotificationListener.connected))
+    }
+
+    @com.getcapacitor.PluginMethod
+    fun reconnectNotificationListener(call: PluginCall) {
+        requestListenerRebind(context)
+        call.resolve()
+    }
+
+    @com.getcapacitor.PluginMethod
+    fun openNotificationListenerSettings(call: PluginCall) {
+        try {
+            call.resolve(JSObject().put("singleSwitch", openListenerSettings(context)))
+        } catch (error: Exception) {
+            call.reject("Notification access settings could not be opened", error)
+        }
     }
 
     @com.getcapacitor.PluginMethod

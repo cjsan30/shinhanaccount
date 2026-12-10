@@ -71,13 +71,26 @@ internal fun extractNotificationMessages(notification: Notification, fallbackPos
 }
 
 class ShinhanMessageNotificationListener : NotificationListenerService() {
+    companion object {
+        /** Whether Android is handing notices to this process now (error catalog E20). */
+        @Volatile internal var connected = false
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected = true
+        cancelListenerDisconnectedNotice(this)
         try {
             activeNotifications?.forEach(::processNotification)
         } catch (error: Exception) {
             Log.e(NOTIFICATION_LOG_TAG, "Failed to inspect active message notifications", error)
         }
+    }
+
+    override fun onListenerDisconnected() {
+        connected = false
+        super.onListenerDisconnected()
+        handleListenerDisconnected(applicationContext)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {

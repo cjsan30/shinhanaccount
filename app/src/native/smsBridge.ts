@@ -38,6 +38,11 @@ type SmsBridgePlugin = {
   scheduleTestApproval(options: { approval: NativeApproval; delayMs: number }): Promise<void>;
   getNotificationAccessStatus(): Promise<{ granted: boolean }>;
   openNotificationAccessSettings(): Promise<void>;
+  /** `connected`: Android hands notices to the app now; access can show as allowed while it does not (error catalog E20). */
+  getNotificationListenerStatus(): Promise<{ granted: boolean; connected: boolean }>;
+  reconnectNotificationListener(): Promise<void>;
+  /** Opens this app's own notification-access switch where Android has that screen (`singleSwitch`), otherwise the list. */
+  openNotificationListenerSettings(): Promise<{ singleSwitch: boolean }>;
   consumePendingApprovals(): Promise<{ items: NativeApproval[] }>;
   acknowledgePendingApprovals(options: { ids: string[] }): Promise<void>;
   consumePendingApprovalReviews(): Promise<{ items: NativeApprovalReview[] }>;
