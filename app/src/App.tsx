@@ -9,6 +9,7 @@ import { previousPanel, type Panel } from './domain/navigation';
 import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodKey, getPolicyPeriodRange, fromKoreaDateTimeInput, koreaDateTimeInput, type BudgetKey } from './domain/budget';
 import { createImportUndo, undoImport, type ImportUndo } from './domain/importUndo';
 import { saveOnLatest } from './features/payments/saveOnLatest';
+import { parseWholeWonAmount } from './domain/amountInput';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
@@ -98,6 +99,8 @@ const won = (value: number) => `${value.toLocaleString('ko-KR')}원`;
 const manualDateTimeValue = (date = new Date()) => koreaDateTimeInput(date.toISOString());
 const categoryNames: Record<string, string> = { lodging: '주거비', food: '식비', education: '교육비', transport: '교통비', studyCafe: '스터디카페', generalCafe: '카페', readingRoom: '독서실' };
 const RECOVERY_DISMISSED_EVENT_KEY = LOCAL_STORAGE_KEYS.forceStopRecoveryDismissed.key;
+// Decision 2026-12-10 (error catalog E25): a decimal or sub-1-won amount is not saved.
+const WHOLE_WON_AMOUNT_MESSAGE = '금액은 1원 단위로 입력해 주세요.';
 
 function classificationText(result: PaymentClassification) {
   if (result.status === 'excluded') return '제외 대상으로 분류';
@@ -700,10 +703,12 @@ function App() {
   };
   const submitManualPayment = () => {
     const merchant = manualPayment.merchant.trim();
-    const amount = Number(manualPayment.amount.replaceAll(',', ''));
+    const amountText = manualPayment.amount.trim();
+    const amount = parseWholeWonAmount(amountText);
     const occurredAt = fromKoreaDateTimeInput(manualPayment.occurredAt);
-    if (!merchant || !Number.isFinite(amount) || amount <= 0 || Number.isNaN(occurredAt.getTime())) { show('결제일시, 상호명, 금액을 확인해 주세요.'); return; }
-    const payment: NativeApproval = { id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cardLast4: card, occurredAt: occurredAt.toISOString(), merchant, amount: Math.floor(amount), source: 'manual' };
+    if (!merchant || !amountText || Number.isNaN(occurredAt.getTime())) { show('결제일시, 상호명, 금액을 확인해 주세요.'); return; }
+    if (amount === null) { show(WHOLE_WON_AMOUNT_MESSAGE); return; }
+    const payment: NativeApproval = { id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cardLast4: card, occurredAt: occurredAt.toISOString(), merchant, amount, source: 'manual' };
     const suspected = findSuspectedDuplicates(ledger, payment);
     if (suspected.length && !window.confirm(`같은 상호명·금액의 결제가 ${suspected.length}건 있습니다.\n그래도 등록할까요?`)) return;
     let result: ReturnType<typeof applyPayment>;
@@ -735,10 +740,12 @@ function App() {
   const saveEditedEntry = (bucket: BudgetKey, category: string) => {
     if (!editTarget) return;
     const merchant = (document.getElementById('edit-merchant') as HTMLInputElement | null)?.value ?? editTarget.merchant;
-    const amount = Number((document.getElementById('edit-amount') as HTMLInputElement | null)?.value ?? editTarget.amount);
+    const amountText = (document.getElementById('edit-amount') as HTMLInputElement | null)?.value ?? String(editTarget.amount);
+    const amount = parseWholeWonAmount(amountText);
+    if (amount === null && amountText.trim()) { show(WHOLE_WON_AMOUNT_MESSAGE); return; }
     const occurredAt = (document.getElementById('edit-occurred-at') as HTMLInputElement | null)?.value ?? koreaDateTimeInput(editTarget.occurredAt);
     const memo = (document.getElementById('edit-memo') as HTMLInputElement | null)?.value ?? editTarget.memo ?? '';
-    try { setLedger(updateLedgerEntry(ledger, editTarget.id, { merchant, amount, occurredAt, bucket, category, memo })); setPanel('recent'); show('결제 내역을 수정했습니다.'); }
+    try { setLedger(updateLedgerEntry(ledger, editTarget.id, { merchant, amount: amount ?? Number.NaN, occurredAt, bucket, category, memo })); setPanel('recent'); show('결제 내역을 수정했습니다.'); }
     catch { show('결제일시, 상호명, 금액을 확인해 주세요.'); }
   };
   // Decision 2026-12-03: a swipe delete removes the payment at once and offers undo for a few seconds.
@@ -765,7 +772,8 @@ function App() {
   const confirmDelete = () => { if (!deleteTarget) return; setLedger(removeLedgerEntry(ledger, deleteTarget.id)); setDetailTargetId(null); setPanel('recent'); show('결제 내역을 삭제했습니다.'); };
   const confirmCancellation = () => {
     if (!cancellationTarget) return;
-    const amount = Number(cancellationAmount);
+    const amount = parseWholeWonAmount(cancellationAmount);
+    if (amount === null) { show(WHOLE_WON_AMOUNT_MESSAGE); return; }
     const next = applyCancellation(ledger, cancellationTarget.id, amount, new Date().toISOString());
     if (next === ledger) { show('취소 금액은 남아 있는 결제 금액 이하여야 합니다.'); return; }
     setLedger(next);

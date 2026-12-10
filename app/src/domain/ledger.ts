@@ -121,13 +121,14 @@ export function updateLedgerEntry(ledger: Ledger, entryId: string, patch: Editab
   const entry = ledger.entries.find((candidate) => candidate.id === entryId);
   if (!entry || entry.status === 'cancelled') return ledger;
   const occurredAt = fromKoreaDateTimeInput(patch.occurredAt);
-  if (!patch.merchant.trim() || !Number.isFinite(patch.amount) || patch.amount <= 0 || Number.isNaN(occurredAt.getTime())) throw new Error('Invalid ledger entry');
+  // Amounts are whole won; a decimal is refused rather than rounded down to 0 (error catalog E25).
+  if (!patch.merchant.trim() || !Number.isSafeInteger(patch.amount) || patch.amount <= 0 || Number.isNaN(occurredAt.getTime())) throw new Error('Invalid ledger entry');
   // Keep where the payment came from as it was before the edit, so a later card or bank
   // statement still finds it; otherwise the same payment is imported and counted twice.
   const origins = transactionOrigins(entry);
   // A support amount fixed when the payment was classified follows a new payment amount if the whole
   // payment was counted; a partly counted payment keeps its amount and asks for a review (decision 2026-12-10).
-  const amount = Math.floor(patch.amount);
+  const amount = patch.amount;
   const support = amount === entry.amount || entry.supportAmount === undefined ? {}
     : getSupportAmount(entry) >= getRemainingPaymentAmount(entry) ? { supportAmount: Math.max(0, amount - (entry.cancelledAmount ?? 0)) }
     : { supportAmountReviewRequired: true, ...(entry.supportAmountReviewRequired ? {} : { supportAmountReviewReason: 'amountChanged' as const }), previousSupportAmount: entry.previousSupportAmount ?? getSupportAmount(entry) };
@@ -192,7 +193,7 @@ export function cancelPayment(ledger: Ledger, entryId: string, cancelledAt: stri
 export function applyCancellation(ledger: Ledger, entryId: string, cancellationAmount: number, cancelledAt: string): Ledger {
   const entry = ledger.entries.find((candidate) => candidate.id === entryId);
   const remaining = entry ? getRemainingPaymentAmount(entry) : 0;
-  if (!entry || entry.status === 'cancelled' || !Number.isFinite(cancellationAmount) || cancellationAmount <= 0 || cancellationAmount > remaining) return ledger;
+  if (!entry || entry.status === 'cancelled' || !Number.isSafeInteger(cancellationAmount) || cancellationAmount <= 0 || cancellationAmount > remaining) return ledger;
   if (cancellationAmount === remaining) return cancelPayment(ledger, entryId, cancelledAt);
   return {
     ...ledger,
