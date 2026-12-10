@@ -74,7 +74,8 @@ public class NotificationBridgePlugin extends Plugin {
             .setAutoCancel(true);
         NotificationManagerCompat notificationManager = NotificationManagerCompat.from(getContext());
         try {
-            notificationManager.cancelAll();
+            // Only this budget alert is replaced: payment and top-up notices stay until the app is shown
+            // (decision 2026-12-03); cancelAll() here cleared a payment notice just posted (error catalog E18).
             notificationManager.notify(BUDGET_ALERT_NOTIFICATION_ID, notification.build());
             call.resolve();
         } catch (SecurityException error) {
