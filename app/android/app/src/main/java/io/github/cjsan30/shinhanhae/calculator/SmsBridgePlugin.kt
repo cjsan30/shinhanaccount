@@ -437,7 +437,9 @@ internal fun enqueueWithdrawal(
     if (committed) EnqueueResult.ADDED else EnqueueResult.WRITE_FAILED
 }
 
-private fun acknowledgeQueue(prefs: android.content.SharedPreferences, key: String, ids: JSArray) {
+// Under the queue lock: a notice queued while this reads and writes the queue would otherwise be dropped,
+// and processed_sms_ids would keep it from being queued again (error catalog E10).
+internal fun acknowledgeQueue(prefs: android.content.SharedPreferences, key: String, ids: JSArray) = synchronized(SMS_QUEUE_LOCK) {
     val acknowledged = (0 until ids.length()).mapNotNull { ids.optString(it, null) }.toSet()
     val queue = JSArray(prefs.getString(key, "[]"))
     val remaining = JSArray()
