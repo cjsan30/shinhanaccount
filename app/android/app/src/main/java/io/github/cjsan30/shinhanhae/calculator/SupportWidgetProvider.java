@@ -59,6 +59,9 @@ public class SupportWidgetProvider extends AppWidgetProvider {
     }
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+        // A reboot clears alarms; the system redraws widgets after it, so the period-end redraw is set again here.
+        long periodEndsAt = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("periodEndsAt", 0L);
+        if (!isPeriodOver(periodEndsAt, System.currentTimeMillis())) scheduleRefreshAt(context, periodEndsAt);
         for (int id : ids) {
             Bundle options = manager.getAppWidgetOptions(id);
             storeInitialSize(context, id, options);
