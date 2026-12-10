@@ -42,14 +42,20 @@ public class SupportWidgetProvider extends AppWidgetProvider {
         return periodEndsAt > 0 && now >= periodEndsAt;
     }
 
-    /** Redraws the widget when the period ends, so it does not wait for the app to be opened. Inexact: no alarm permission. */
+    /** At most this late: a plain inexact alarm was given a one-hour window on the device (2026-12-10). */
+    static final long REFRESH_WINDOW_MS = 5 * 60 * 1000L;
+
+    /**
+     * Redraws the widget when the period ends, so it does not wait for the app to be opened. A window alarm
+     * needs no exact-alarm permission; it does not wake the phone, and the widget is redrawn once it is awake.
+     */
     static void scheduleRefreshAt(Context context, long periodEndsAt) {
         if (periodEndsAt <= 0) return;
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarms == null) return;
         Intent intent = new Intent(context, SupportWidgetProvider.class).setAction(ACTION_PERIOD_ENDED);
         PendingIntent pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        alarms.set(AlarmManager.RTC, periodEndsAt, pending);
+        alarms.setWindow(AlarmManager.RTC, periodEndsAt, REFRESH_WINDOW_MS, pending);
     }
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
