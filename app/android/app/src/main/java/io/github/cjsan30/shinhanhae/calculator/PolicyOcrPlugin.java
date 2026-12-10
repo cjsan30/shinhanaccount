@@ -75,8 +75,24 @@ public class PolicyOcrPlugin extends Plugin {
     /** Screenshots narrower than this are enlarged before OCR; small plan text is misread otherwise. */
     static final int MIN_OCR_WIDTH = 1440;
 
+    /** Larger images are reduced to this many pixels (64 MB as a bitmap): a 50 MP photo decoded whole could run out of memory. */
+    static final long MAX_OCR_PIXELS = 16_000_000L;
+
     /**
-     * The image to recognize. Images narrower than [MIN_OCR_WIDTH] are scaled up first: device
+     * The size to decode an image at, or null to keep it: narrower than [MIN_OCR_WIDTH] is enlarged, and
+     * anything over [MAX_OCR_PIXELS] (after enlarging) is reduced to fit, keeping its shape (error catalog E07).
+     */
+    static int[] decodeSize(int width, int height) {
+        if (width <= 0 || height <= 0) return null;
+        double scale = width < MIN_OCR_WIDTH ? (double) MIN_OCR_WIDTH / width : 1.0;
+        double pixels = (double) width * height * scale * scale;
+        if (pixels > MAX_OCR_PIXELS) scale *= Math.sqrt(MAX_OCR_PIXELS / pixels);
+        if (scale == 1.0) return null;
+        return new int[] { Math.max(1, (int) Math.floor(width * scale)), Math.max(1, (int) Math.floor(height * scale)) };
+    }
+
+    /**
+     * The image to recognize, at [decodeSize]. Images narrower than [MIN_OCR_WIDTH] are scaled up first: device
      * runs with the plan screenshot (docs/10, 2026-11-16) read 720 and 1080 px images correctly
      * only after enlarging. ImageDecoder applies the photo's rotation.
      */
@@ -85,11 +101,8 @@ public class PolicyOcrPlugin extends Plugin {
             android.graphics.ImageDecoder.createSource(context.getContentResolver(), uri),
             (decoder, info, source) -> {
                 decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
-                int width = info.getSize().getWidth();
-                if (width > 0 && width < MIN_OCR_WIDTH) {
-                    float scale = (float) MIN_OCR_WIDTH / width;
-                    decoder.setTargetSize(MIN_OCR_WIDTH, Math.round(info.getSize().getHeight() * scale));
-                }
+                int[] size = decodeSize(info.getSize().getWidth(), info.getSize().getHeight());
+                if (size != null) decoder.setTargetSize(size[0], size[1]);
             });
         return InputImage.fromBitmap(bitmap, 0);
     }
@@ -134,7 +147,14 @@ public class PolicyOcrPlugin extends Plugin {
         }
         return output.toString().trim();
     }
+    /** Decoding a large photo takes seconds; it runs here instead of the main thread, which froze the screen (error catalog E07). */
+    private static final java.util.concurrent.ExecutorService DECODER = java.util.concurrent.Executors.newSingleThreadExecutor();
+
     private void recognize(PluginCall call, Uri uri) {
+        DECODER.execute(() -> recognizeNow(call, uri));
+    }
+
+    private void recognizeNow(PluginCall call, Uri uri) {
         try {
             InputImage image = preparedImage(getContext(), uri);
             TextRecognizer recognizer = TextRecognition.getClient(new KoreanTextRecognizerOptions.Builder().build());

@@ -7,6 +7,8 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 
 @CapacitorPlugin(name = "EvidenceVault")
 public class EvidenceVaultPlugin extends Plugin {
@@ -21,6 +23,24 @@ public class EvidenceVaultPlugin extends Plugin {
         return !file.exists() || file.delete() || !file.exists();
     }
 
+    interface Content { void writeTo(OutputStream output) throws IOException; }
+
+    /**
+     * Writes to a temporary file and moves it into place only once complete. A write that fails partway
+     * (storage full) leaves neither a partial evidence file nor the temporary one (error catalog E23).
+     */
+    static void writeWhole(File target, Content content) throws IOException {
+        File partial = new File(target.getParentFile(), target.getName() + ".part");
+        try {
+            try (FileOutputStream output = new FileOutputStream(partial)) { content.writeTo(output); output.getFD().sync(); }
+            if (target.exists() && !target.delete()) throw new IOException("Could not replace " + target.getName());
+            if (!partial.renameTo(target)) throw new IOException("Could not move " + partial.getName());
+        } catch (IOException | RuntimeException error) {
+            partial.delete();
+            throw error;
+        }
+    }
+
     private String safeId(String id) {
         if (id == null || !id.matches("[A-Za-z0-9_-]{8,80}")) throw new IllegalArgumentException("증빙 식별자가 올바르지 않습니다.");
         return id;
@@ -33,7 +53,7 @@ public class EvidenceVaultPlugin extends Plugin {
             String data = call.getString("base64Data");
             if (data == null) throw new IllegalArgumentException("증빙 데이터가 필요합니다.");
             byte[] bytes = Base64.decode(data, Base64.DEFAULT);
-            try (FileOutputStream output = new FileOutputStream(new File(vault(), id))) { output.write(bytes); }
+            writeWhole(new File(vault(), id), output -> output.write(bytes));
             JSObject result = new JSObject(); result.put("id", id); result.put("size", bytes.length); call.resolve(result);
         } catch (Exception error) { call.reject("증빙 파일을 보관하지 못했습니다.", error); }
     }
