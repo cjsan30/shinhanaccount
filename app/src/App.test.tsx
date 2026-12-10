@@ -274,6 +274,21 @@ describe('app entry flows', () => {
     expect(screen.getByLabelText('상호명')).toBeInTheDocument();
     expect(smsBridge.consumePendingApprovals).not.toHaveBeenCalled();
   });
+  it('refuses a decimal amount in direct registration with the agreed message (error catalog E25)', async () => {
+    window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: getPolicyPeriodKey(new Date()), confirmedAt: new Date().toISOString(), sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    await renderApp();
+    fireEvent.click(screen.getByRole('button', { name: '새 지출 직접 등록' }));
+    fireEvent.change(screen.getByLabelText('상호명'), { target: { value: '소수 금액 가게' } });
+    fireEvent.change(screen.getByLabelText('금액'), { target: { value: '0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: '지출 등록' }));
+    expect(await screen.findByText('금액은 1원 단위로 입력해 주세요.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '직접 지출 등록' })).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem('shinhanhae-ledger-v1')!).entries).toHaveLength(0);
+  });
   it('stores a manually entered expense without acknowledging the SMS queue', async () => {
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
     window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{

@@ -233,6 +233,11 @@ describe('expense ledger', () => {
     expect(cancelled.entries.find((entry) => entry.id === applied.entry.id)).toMatchObject({ status: 'cancelled', cancelledAt: '2026-07-25T10:00:00+09:00' });
     expect(getSummary(cancelled, 'studySpace', POLICY_MAX_LIMITS.studySpace).spent).toBe(77700);
   });
+  it('refuses a decimal payment or cancellation amount instead of rounding it (error catalog E25)', () => {
+    const applied = apply({ ...createInitialLedger(), entries: [] }, { ...cafe5000, amount: 10000 }, POLICY_MAX_LIMITS);
+    expect(() => updateLedgerEntry(applied.ledger, applied.entry.id, { merchant: '수정 카페', amount: 0.5, occurredAt: '2026-07-25T12:00:00+09:00', bucket: 'studySpace', category: 'generalCafe' })).toThrow();
+    expect(applyCancellation(applied.ledger, applied.entry.id, 0.5, '2026-07-25T10:00:00+09:00')).toBe(applied.ledger);
+  });
   it('reduces budget spending by only the cancelled amount for a partial cancellation', () => {
     const applied = apply({ ...createInitialLedger(), entries: [] }, { ...cafe5000, amount: 10000 }, POLICY_MAX_LIMITS);
     const partial = applyCancellation(applied.ledger, applied.entry.id, 3000, '2026-07-25T10:00:00+09:00');

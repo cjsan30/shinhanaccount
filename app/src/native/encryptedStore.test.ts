@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyLedger } from '../domain/ledger';
 
-const mocks = vi.hoisted(() => ({ isNativePlatform: vi.fn(), isSecretStored: vi.fn(), setEncryptionSecret: vi.fn(), createConnection: vi.fn() }));
+const mocks = vi.hoisted(() => ({ isNativePlatform: vi.fn(), isSecretStored: vi.fn(), setEncryptionSecret: vi.fn(), createConnection: vi.fn(), checkConnectionsConsistency: vi.fn(async () => ({ result: false })) }));
 
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: mocks.isNativePlatform } }));
 vi.mock('@capacitor-community/sqlite', () => ({
   CapacitorSQLite: { isSecretStored: mocks.isSecretStored, setEncryptionSecret: mocks.setEncryptionSecret },
-  SQLiteConnection: class { createConnection(...args: unknown[]) { return mocks.createConnection(...args); } },
+  SQLiteConnection: class { createConnection(...args: unknown[]) { return mocks.createConnection(...args); } checkConnectionsConsistency() { return mocks.checkConnectionsConsistency(); } },
 }));
 
 function memoryDatabase() {
@@ -36,6 +36,17 @@ function memoryDatabase() {
 
 describe('encrypted app state', () => {
   beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); mocks.isNativePlatform.mockReturnValue(true); mocks.isSecretStored.mockResolvedValue({ result: false }); mocks.setEncryptionSecret.mockResolvedValue(undefined); });
+
+  it('clears a native connection left by a reloaded page before connecting again (error catalog E11)', async () => {
+    const db = memoryDatabase();
+    // The native plugin still holds the connection until the consistency check closes it.
+    let nativeHeld = true;
+    mocks.checkConnectionsConsistency.mockImplementationOnce(async () => { nativeHeld = false; return { result: false }; });
+    mocks.createConnection.mockImplementation(async () => { if (nativeHeld) throw new Error('Connection shinhanhae already exists'); return db; });
+    const { loadEncryptedAppState } = await import('./encryptedStore');
+    await expect(loadEncryptedAppState()).resolves.toBeNull();
+    expect(mocks.checkConnectionsConsistency).toHaveBeenCalledBefore(mocks.createConnection);
+  });
 
   it('creates an encrypted native database, persists normalized rows, and reloads them', async () => {
     const db = memoryDatabase(); mocks.createConnection.mockResolvedValue(db);
