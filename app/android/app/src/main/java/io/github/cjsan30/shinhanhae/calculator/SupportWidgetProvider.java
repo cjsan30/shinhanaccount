@@ -42,8 +42,11 @@ public class SupportWidgetProvider extends AppWidgetProvider {
         return periodEndsAt > 0 && now >= periodEndsAt;
     }
 
-    /** At most this late: a plain inexact alarm was given a one-hour window on the device (2026-12-10). */
-    static final long REFRESH_WINDOW_MS = 5 * 60 * 1000L;
+    /**
+     * At most this late: a plain inexact alarm was given a one-hour window on the device (2026-12-10).
+     * Ten minutes is the shortest window Android allows without the exact-alarm permission.
+     */
+    static final long REFRESH_WINDOW_MS = 10 * 60 * 1000L;
 
     /**
      * Redraws the widget when the period ends, so it does not wait for the app to be opened. A window alarm
