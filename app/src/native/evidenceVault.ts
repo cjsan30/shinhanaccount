@@ -5,7 +5,7 @@ import { LOCAL_STORAGE_KEYS } from '../domain/storageKeys';
 
 type NativeVault = {
   save(options: { id: string; base64Data: string }): Promise<{ id: string; size: number }>;
-  read(options: { id: string }): Promise<{ base64Data: string; size: number }>;
+  locate(options: { id: string }): Promise<{ path: string; size: number }>;
   remove(options: { id: string }): Promise<void>;
 };
 
@@ -24,10 +24,14 @@ export async function storeEvidence(file: File): Promise<StoredEvidence> {
 export async function loadEvidence(stored: StoredEvidence): Promise<File> {
   if (!Capacitor.isNativePlatform() && webFiles.has(stored.id)) return webFiles.get(stored.id)!;
   if (!Capacitor.isNativePlatform()) throw Object.assign(new Error('웹 미리보기에서는 앱을 다시 열면 증빙 파일을 다시 선택해 주세요.'), { code: EVIDENCE_NOT_FOUND });
-  const result = await EvidenceVault.read({ id: stored.id });
-  const binary = atob(result.base64Data);
-  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  return new File([bytes], stored.fileName, { type: stored.mimeType, lastModified: new Date(stored.attachedAt).getTime() });
+  // The WebView reads the stored file itself, so a large attachment never crosses the bridge as base64 text
+  // and is never rebuilt one character at a time; a ~20 MB one could run the app out of memory (error catalog E06).
+  const { path } = await EvidenceVault.locate({ id: stored.id });
+  const response = await fetch(Capacitor.convertFileSrc(path));
+  // Not marked as missing: a read failure must not remove the attachment as lost.
+  if (!response.ok) throw new Error('증빙 파일을 읽지 못했습니다.');
+  const blob = await response.blob();
+  return new File([blob], stored.fileName, { type: stored.mimeType, lastModified: new Date(stored.attachedAt).getTime() });
 }
 
 // Ids (no names or contents) of stored files whose deletion failed; retried on the next start (decision 2026-11-17).

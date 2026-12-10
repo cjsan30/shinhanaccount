@@ -573,7 +573,10 @@ class SmsBridgePlugin : Plugin() {
         }
     }
 
-    private val prefs by lazy { secureSmsPreferences(context) }
+    private val opened by lazy { recoveringSecureSmsPreferences(context) }
+    private val prefs get() = opened.first
+    /** Told to the screen once, when the settings file had to be made again (error catalog E05). */
+    @Volatile private var settingsResetReported = false
 
     override fun load() {
         super.load()
@@ -655,7 +658,12 @@ class SmsBridgePlugin : Plugin() {
 
     @com.getcapacitor.PluginMethod
     fun getConfiguration(call: PluginCall) {
-        call.resolve(JSObject().put("cardLast4", prefs.getString(CARD_KEY, "") ?: "").put("topUpAccountLast4", prefs.getString(TOPUP_ACCOUNT_KEY, "") ?: ""))
+        val settings = JSObject().put("cardLast4", prefs.getString(CARD_KEY, "") ?: "").put("topUpAccountLast4", prefs.getString(TOPUP_ACCOUNT_KEY, "") ?: "")
+        if (opened.second == SecurePrefsState.RECREATED && !settingsResetReported) {
+            settingsResetReported = true
+            settings.put("settingsReset", true)
+        }
+        call.resolve(settings)
     }    @com.getcapacitor.PluginMethod
     fun syncBudgetState(call: PluginCall) {
         val categoryLimits = call.getObject("categoryLimits") ?: JSObject()
