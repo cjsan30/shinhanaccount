@@ -95,8 +95,11 @@ export async function assembleEvidencePdf(input: EvidenceAssembly): Promise<Uint
       if (isCancelled()) throw new ExportCancelled();
       const stage = profile.pdfDpi ? `용량을 최적화하고 있습니다 · ${attempt + 1}차` : `${SECTION_LABEL[item.section]}을 추가하고 있습니다`;
       // pdf-lib cannot open a password-protected file, so a protected proof is drawn through pdf.js with its password.
-      if (item.kind === 'pdf' && item.section !== 'statement' && !profile.pdfDpi && !item.statementRows?.length && !item.sourceRequiresPassword) {
-        const source = await PDFDocument.load(await item.file.arrayBuffer());
+      const copyable = item.kind === 'pdf' && item.section !== 'statement' && !profile.pdfDpi && !item.statementRows?.length && !item.sourceRequiresPassword;
+      const source = copyable ? await PDFDocument.load(await item.file.arrayBuffer(), { ignoreEncryption: true }) : null;
+      // A proof locked only against editing (common for bank confirmations) opens without a password, but its
+      // encrypted pages cannot be copied: loading it failed with pdf-lib's English error. It is drawn through pdf.js.
+      if (source && !source.isEncrypted) {
         const pages = await pdf.copyPages(source, source.getPageIndices());
         pages.forEach((page) => pdf.addPage(page));
         done += pages.length;
