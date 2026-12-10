@@ -138,6 +138,8 @@ function App() {
   const [card, setCard] = useState('');
   const [showCard, setShowCard] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // E05: stays until [확인], since the card number must be entered again (decision 2026-12-10).
+  const [settingsResetNotice, setSettingsResetNotice] = useState(false);
   const [accessibilityPreferences, setAccessibilityPreferences] = useState<AccessibilityPreferences>(() => loadAccessibilityPreferences(window.localStorage));
   const [manualPayment, setManualPayment] = useState({ occurredAt: manualDateTimeValue(), merchant: '', amount: '' });
   const [manualClassification, setManualClassification] = useState<ManualClassificationChoice>('auto');
@@ -297,6 +299,8 @@ function App() {
         setCard(configuration.cardLast4);
       }
       if (/^\d{4}$/.test(configuration.topUpAccountLast4 ?? '')) setTopUpAccount(configuration.topUpAccountLast4 ?? '');
+      // Decision 2026-12-10 (error catalog E05): the app stays open and says why the card digits are empty.
+      if (configuration.settingsReset) setSettingsResetNotice(true);
     }).catch(() => undefined);
   }, [nativePlatform]);
   const approvalQueueId = (approval: NativeApproval) => approval.id ?? `${approval.cardLast4}|${approval.occurredAt}|${approval.amount}|${approval.merchant}`;
@@ -905,7 +909,7 @@ function App() {
     {panel && <BottomSheet initialScrollTop={panel === 'recent' ? historyScroll.current : 0} onScrollPosition={panel === 'recent' ? (top) => { historyScroll.current = top; } : undefined} title={title} titleAction={panel === 'evidence' ? <button className="evidence-help-trigger" type="button" onClick={() => setPdfHelpRequest((value) => value + 1)}>도움말</button> : undefined} onClose={close} onBack={previousPanel(panel) ? () => setPanel(previousPanel(panel)) : undefined}><Suspense fallback={<LoadingPanel />}>{content}</Suspense></BottomSheet>}
     {appGuideOpen && <SpotlightGuide title="앱 사용 도움말" steps={APP_GUIDE_STEPS} onClose={() => setAppGuideOpen(false)} />}
     {informationNoticeOpen && <AppInformationNotice onConfirm={() => { void confirmInformation(); }} error={informationError} saving={informationSaving} />}
-    {deletedForUndo ? <Toast message="결제 내역을 삭제했습니다." action={{ label: '되돌리기', onClick: undoDelete }} /> : <Toast message={toast} />}
+    {deletedForUndo ? <Toast message="결제 내역을 삭제했습니다." action={{ label: '되돌리기', onClick: undoDelete }} /> : toast ? <Toast message={toast} /> : settingsResetNotice && <Toast message="결제 알림 설정을 읽지 못해 새로 만들었습니다. 카드 끝 4자리를 다시 입력해 주세요." action={{ label: '확인', onClick: () => setSettingsResetNotice(false) }} />}
   </main>;
 }
 export default App;

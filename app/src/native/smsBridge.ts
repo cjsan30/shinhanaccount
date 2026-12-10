@@ -28,7 +28,8 @@ type SmsBridgePlugin = {
   addListener(eventName: 'approvalReceived', listener: () => void): Promise<{ remove: () => Promise<void> }>;
   configure(options: { cardLast4: string }): Promise<void>;
   clearConfiguration(): Promise<void>;
-  getConfiguration(): Promise<{ cardLast4: string; topUpAccountLast4?: string }>;
+  /** `settingsReset`: the encrypted settings could not be read and were made again, so the card digits are gone (error catalog E05). */
+  getConfiguration(): Promise<{ cardLast4: string; topUpAccountLast4?: string; settingsReset?: boolean }>;
   /** Four digits register the pay top-up account; an empty string removes it. */
   configureTopUpAccount(options: { accountLast4: string }): Promise<void>;
   syncBudgetState(state: NativeBudgetState): Promise<void>;
