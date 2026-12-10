@@ -294,6 +294,8 @@ function App() {
         setCard(configuration.cardLast4);
       }
       if (/^\d{4}$/.test(configuration.topUpAccountLast4 ?? '')) setTopUpAccount(configuration.topUpAccountLast4 ?? '');
+      // Decision 2026-12-10 (error catalog E05): the app stays open and says why the card digits are empty.
+      if (configuration.settingsReset) show('결제 알림 설정을 읽지 못해 새로 만들었습니다. 카드 끝 4자리를 다시 입력해 주세요.');
     }).catch(() => undefined);
   }, [nativePlatform]);
   const approvalQueueId = (approval: NativeApproval) => approval.id ?? `${approval.cardLast4}|${approval.occurredAt}|${approval.amount}|${approval.merchant}`;
