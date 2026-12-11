@@ -290,6 +290,9 @@ describe('app entry flows', () => {
     expect(JSON.parse(window.localStorage.getItem('shinhanhae-ledger-v1')!).entries).toHaveLength(0);
   });
   it('stores a manually entered expense without acknowledging the SMS queue', async () => {
+    // A plan without a deposit date counts from the old start day (15th): fix a mid-period day,
+    // or on the 11th-14th these payments would be before the deposit.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
     window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
       periodKey: getPolicyPeriodKey(new Date()), confirmedAt: new Date().toISOString(), sourceText: 'saved policy',
@@ -550,6 +553,9 @@ describe('app entry flows', () => {
   });
 
   it('returns a classified payment to the undecided panel from its detail screen', async () => {
+    // A plan without a deposit date counts from the old start day (15th): fix a mid-period day,
+    // or on the 11th-14th these payments would be before the deposit.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
     const occurredAt = new Date().toISOString();
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify({
       ...createEmptyLedger(),
@@ -663,6 +669,9 @@ describe('app entry flows', () => {
   });
 
   it('automatically applies and acknowledges one unambiguous cancellation notice', async () => {
+    // A plan without a deposit date counts from the old start day (15th): fix a mid-period day,
+    // or on the 11th-14th these payments would be before the deposit.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
     const occurredAt = new Date().toISOString();
     const ledger = {
       ...createEmptyLedger(),
@@ -686,6 +695,9 @@ describe('app entry flows', () => {
   });
 
   it('holds a partial cancellation for the user and labels its exact cancellation amount', async () => {
+    // A plan without a deposit date counts from the old start day (15th): fix a mid-period day,
+    // or on the 11th-14th these payments would be before the deposit.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
     const occurredAt = new Date().toISOString();
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify({
       ...createEmptyLedger(),
