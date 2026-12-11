@@ -1,5 +1,6 @@
 package io.github.cjsan30.shinhanhae.calculator;
 
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -29,12 +30,41 @@ public class SupportWidgetProvider extends AppWidgetProvider {
     private static final String INITIAL_WIDTH_PREFIX = "widget_initial_width_";
     private static final String INITIAL_HEIGHT_PREFIX = "widget_initial_height_";
 
+    private static final String ACTION_PERIOD_ENDED = "io.github.cjsan30.shinhanhae.calculator.WIDGET_PERIOD_ENDED";
+
     @Override public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
-        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) updateAll(context);
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction()) || ACTION_PERIOD_ENDED.equals(intent.getAction())) updateAll(context);
+    }
+
+    /** True once the snapshot's period has ended; its amounts belong to the previous period then (error catalog E21). */
+    static boolean isPeriodOver(long periodEndsAt, long now) {
+        return periodEndsAt > 0 && now >= periodEndsAt;
+    }
+
+    /**
+     * At most this late: a plain inexact alarm was given a one-hour window on the device (2026-12-10).
+     * Ten minutes is the shortest window Android allows without the exact-alarm permission.
+     */
+    static final long REFRESH_WINDOW_MS = 10 * 60 * 1000L;
+
+    /**
+     * Redraws the widget when the period ends, so it does not wait for the app to be opened. A window alarm
+     * needs no exact-alarm permission; it does not wake the phone, and the widget is redrawn once it is awake.
+     */
+    static void scheduleRefreshAt(Context context, long periodEndsAt) {
+        if (periodEndsAt <= 0) return;
+        AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarms == null) return;
+        Intent intent = new Intent(context, SupportWidgetProvider.class).setAction(ACTION_PERIOD_ENDED);
+        PendingIntent pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        alarms.setWindow(AlarmManager.RTC, periodEndsAt, REFRESH_WINDOW_MS, pending);
     }
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+        // A reboot clears alarms; the system redraws widgets after it, so the period-end redraw is set again here.
+        long periodEndsAt = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("periodEndsAt", 0L);
+        if (!isPeriodOver(periodEndsAt, System.currentTimeMillis())) scheduleRefreshAt(context, periodEndsAt);
         for (int id : ids) {
             Bundle options = manager.getAppWidgetOptions(id);
             storeInitialSize(context, id, options);
@@ -70,6 +100,14 @@ public class SupportWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    /**
+     * The message gets a layout of its own. A launcher reuses the drawn widget when the layout is the same and
+     * only applies the new texts, so the old amounts stayed beside the message on the device (2026-12-10).
+     */
+    static int layoutToShow(boolean showsAmounts, int sizeLayout) {
+        return showsAmounts ? sizeLayout : R.layout.widget_policy_required;
+    }
+
     static int layoutForSize(int widthDp, int heightDp) {
         if (widthDp < 110) return R.layout.widget_1x1;
         if (widthDp < 220) return R.layout.widget_2x1;
@@ -91,8 +129,10 @@ public class SupportWidgetProvider extends AppWidgetProvider {
         int studyLimit = prefs.getInt("studyLimit", 0);
         int studySpent = prefs.getInt("studySpent", 0);
         int undecided = prefs.getInt("undecidedCount", 0);
-        RemoteViews views = new RemoteViews(context.getPackageName(), layout);
-        if (!ready) {
+        // After the period ends the widget shows what the app shows for a new period without a confirmed plan.
+        boolean showsAmounts = ready && !isPeriodOver(prefs.getLong("periodEndsAt", 0L), System.currentTimeMillis());
+        RemoteViews views = new RemoteViews(context.getPackageName(), layoutToShow(showsAmounts, layout));
+        if (!showsAmounts) {
             views.setTextViewText(R.id.widget_title, POLICY_REQUIRED);
             views.setOnClickPendingIntent(R.id.widget_root, launchIntent(context));
             return views;

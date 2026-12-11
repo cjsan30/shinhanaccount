@@ -6,7 +6,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { BottomSheet } from './components/BottomSheet';
 import { Toast } from './components/Toast';
 import { previousPanel, type Panel } from './domain/navigation';
-import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPolicyPeriodKey, getPolicyPeriodRange, fromKoreaDateTimeInput, koreaDateTimeInput, type BudgetKey } from './domain/budget';
+import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPeriodEndsAt, getPolicyPeriodKey, getPolicyPeriodRange, fromKoreaDateTimeInput, koreaDateTimeInput, type BudgetKey } from './domain/budget';
 import { createImportUndo, undoImport, type ImportUndo } from './domain/importUndo';
 import { saveOnLatest } from './features/payments/saveOnLatest';
 import { parseWholeWonAmount } from './domain/amountInput';
@@ -364,8 +364,10 @@ function App() {
       studySpent: study.spent,
       undecidedCount,
       detailRows: widgetDetailRows,
+      // A new period starts on the 11th even if the app is not opened; the widget must not keep the old balance (error catalog E21).
+      periodEndsAt: getPeriodEndsAt(activePolicy.periodKey),
     }).catch(() => undefined);
-  }, [activePolicy.confirmed, budgetLimits.resident, budgetLimits.studySpace, resident.spent, study.spent, totalLimit, totalSpent, undecidedCount, widgetDetailRows]);
+  }, [activePolicy.periodKey, activePolicy.confirmed, budgetLimits.resident, budgetLimits.studySpace, resident.spent, study.spent, totalLimit, totalSpent, undecidedCount, widgetDetailRows]);
   // The Android queue is read first and acknowledged only after the web ledger is persisted.
   const processPendingApprovals = useCallback(async (isDisposed: () => boolean) => {
     const result = await SmsBridge.consumePendingApprovals();

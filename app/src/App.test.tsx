@@ -501,6 +501,8 @@ describe('app entry flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /닫기/ }));
     fireEvent.click(screen.getByRole('button', { name: /결제 내역 확인/ }));
     expect(counts()).toEqual(before);
+    // The widget is told when this period ends so it stops showing its balance on the 11th (error catalog E21).
+    expect(widgetBridge.sync).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true, periodEndsAt: Date.parse('2026-10-11T00:00:00+09:00') }));
   });
 
   it('acknowledges but does not store an approval outside the confirmed policy period', async () => {

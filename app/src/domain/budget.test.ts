@@ -9,6 +9,7 @@ import {
   calculateBudgetSummary,
   getCrossedAlertThresholds,
   getNativeAlertRange,
+  getPeriodEndsAt,
   getPolicyPeriodKey,
   getPolicyPeriodRange,
   isDateBeforePolicyPeriod,
@@ -68,6 +69,16 @@ describe('Korea time in date and time inputs', () => {
   it('gives the Korea time of day of a stored time', () => {
     expect(koreaTimeOfDay('2026-12-09T17:30:15.000Z')).toBe('02:30:15');
     expect(koreaTimeOfDay('not a date')).toBe('');
+  });
+});
+
+describe('when a period ends', () => {
+  it('is the moment the 10th ends in Korea, the 11th starting the next period', () => {
+    expect(getPeriodEndsAt('2026-11')).toBe(Date.parse('2026-12-11T00:00:00+09:00'));
+    expect(getPeriodEndsAt('2026-12')).toBe(Date.parse('2027-01-11T00:00:00+09:00'));
+    expect(getPolicyPeriodKey(new Date(getPeriodEndsAt('2026-11') - 1))).toBe('2026-11');
+    expect(getPolicyPeriodKey(new Date(getPeriodEndsAt('2026-11')))).toBe('2026-12');
+    expect(getPeriodEndsAt('bad')).toBe(0);
   });
 });
 
