@@ -437,7 +437,9 @@ internal fun enqueueWithdrawal(
     if (committed) EnqueueResult.ADDED else EnqueueResult.WRITE_FAILED
 }
 
-private fun acknowledgeQueue(prefs: android.content.SharedPreferences, key: String, ids: JSArray) {
+// Under the queue lock: a notice queued while this reads and writes the queue would otherwise be dropped,
+// and processed_sms_ids would keep it from being queued again (error catalog E10).
+internal fun acknowledgeQueue(prefs: android.content.SharedPreferences, key: String, ids: JSArray) = synchronized(SMS_QUEUE_LOCK) {
     val acknowledged = (0 until ids.length()).mapNotNull { ids.optString(it, null) }.toSet()
     val queue = JSArray(prefs.getString(key, "[]"))
     val remaining = JSArray()
@@ -466,11 +468,11 @@ private fun ensurePaymentChannel(context: Context): String {
     return channelId
 }
 
-private fun canPostNotifications(context: Context) =
+internal fun canPostNotifications(context: Context) =
     android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-private fun openAppIntent(context: Context, requestCode: Int): PendingIntent? {
+internal fun openAppIntent(context: Context, requestCode: Int): PendingIntent? {
     val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
         addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     } ?: return null
@@ -571,7 +573,10 @@ class SmsBridgePlugin : Plugin() {
         }
     }
 
-    private val prefs by lazy { secureSmsPreferences(context) }
+    private val opened by lazy { recoveringSecureSmsPreferences(context) }
+    private val prefs get() = opened.first
+    /** Told to the screen once, when the settings file had to be made again (error catalog E05). */
+    @Volatile private var settingsResetReported = false
 
     override fun load() {
         super.load()
@@ -618,6 +623,27 @@ class SmsBridgePlugin : Plugin() {
         call.resolve(JSObject().put("granted", NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)))
     }
 
+    /** `connected`: Android is handing notices to the app now, not only showing access as allowed (error catalog E20). */
+    @com.getcapacitor.PluginMethod
+    fun getNotificationListenerStatus(call: PluginCall) {
+        call.resolve(JSObject().put("granted", notificationAccessGranted(context)).put("connected", ShinhanMessageNotificationListener.connected))
+    }
+
+    @com.getcapacitor.PluginMethod
+    fun reconnectNotificationListener(call: PluginCall) {
+        requestListenerRebind(context)
+        call.resolve()
+    }
+
+    @com.getcapacitor.PluginMethod
+    fun openNotificationListenerSettings(call: PluginCall) {
+        try {
+            call.resolve(JSObject().put("singleSwitch", openListenerSettings(context)))
+        } catch (error: Exception) {
+            call.reject("Notification access settings could not be opened", error)
+        }
+    }
+
     @com.getcapacitor.PluginMethod
     fun openNotificationAccessSettings(call: PluginCall) {
         try {
@@ -632,7 +658,12 @@ class SmsBridgePlugin : Plugin() {
 
     @com.getcapacitor.PluginMethod
     fun getConfiguration(call: PluginCall) {
-        call.resolve(JSObject().put("cardLast4", prefs.getString(CARD_KEY, "") ?: "").put("topUpAccountLast4", prefs.getString(TOPUP_ACCOUNT_KEY, "") ?: ""))
+        val settings = JSObject().put("cardLast4", prefs.getString(CARD_KEY, "") ?: "").put("topUpAccountLast4", prefs.getString(TOPUP_ACCOUNT_KEY, "") ?: "")
+        if (opened.second == SecurePrefsState.RECREATED && !settingsResetReported) {
+            settingsResetReported = true
+            settings.put("settingsReset", true)
+        }
+        call.resolve(settings)
     }    @com.getcapacitor.PluginMethod
     fun syncBudgetState(call: PluginCall) {
         val categoryLimits = call.getObject("categoryLimits") ?: JSObject()

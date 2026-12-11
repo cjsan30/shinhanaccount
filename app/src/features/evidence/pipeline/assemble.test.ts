@@ -24,7 +24,7 @@ vi.mock('pdf-lib', () => ({
         save: async () => new Uint8Array(pdfState.saveSizes.shift() ?? 1000),
       };
     }),
-    load: vi.fn(async () => ({ getPageIndices: () => [0, 1] })),
+    load: vi.fn(async () => ({ getPageIndices: () => [0, 1], isEncrypted: false })),
   },
 }));
 import { assembleEvidencePdf, evidenceRasterCacheKey, fitImageInsidePage, type AssemblySource, type EvidenceAssembly } from './assemble';
@@ -80,6 +80,15 @@ describe('evidence PDF assembly', () => {
     await assembleEvidencePdf(input({ documents: [lockedProof], receiptGroups: [], passwords: { p1: 'proof-pw' } }));
     expect(pdfState.documents[0]).toEqual(['summary', 'pdf:proof.pdf:1', 'pdf:proof.pdf:2']);
     expect(renderMocks.renderPdf.mock.calls[0][5]).toBe('proof-pw');
+  });
+
+  it('draws a proof locked only against editing through pdf.js instead of failing to copy it', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    vi.mocked(PDFDocument.load).mockResolvedValueOnce({ getPageIndices: () => [0, 1], isEncrypted: true } as never);
+    await assembleEvidencePdf(input({ documents: [proofPdf], receiptGroups: [] }));
+    expect(PDFDocument.load).toHaveBeenCalledWith(expect.anything(), { ignoreEncryption: true });
+    expect(pdfState.documents[0]).toEqual(['summary', 'pdf:proof.pdf:1', 'pdf:proof.pdf:2']);
+    expect(renderMocks.renderPdf.mock.calls[0][5]).toBeUndefined();
   });
 
   it('reports progress from zero up to every source page plus the summary and dividers', async () => {

@@ -11,6 +11,9 @@ type Props = {
   study: BudgetCard;
   undecidedCount: number;
   forceStopRecovery: boolean;
+  /** Notification access shows as allowed but Android no longer hands notices to the app (error catalog E20). */
+  listenerDisconnected?: boolean;
+  onReconnectListener?: () => void;
   onOpenHelp?: () => void;
   onOpenSettings: () => void;
   onDismissRecovery: () => void;
@@ -99,6 +102,7 @@ export function DashboardScreen(props: Props) {
   });
   return <>
     <header><h1>지원금 관리</h1><div className="dashboard-header-actions">{props.onOpenHelp && <button className="app-help-trigger" aria-label="앱 사용 도움말" onClick={props.onOpenHelp}><Question size={25} /></button>}<button className="settings-button" aria-label="설정 열기" onClick={props.onOpenSettings}><GearSix size={34} /></button></div></header>
+    {props.listenerDisconnected && <section className="recovery-notice" role="alert" aria-label="결제 알림 연결 끊김"><strong>결제 알림 연결이 끊겼습니다.</strong><p>다시 연결하시겠습니까?</p><div><button onClick={props.onReconnectListener}>다시 연결</button></div></section>}
     {props.forceStopRecovery && <section className="recovery-notice" role="alert"><strong>결제 알림 인식이 중단된 시간이 있습니다</strong><p>강제 종료 또는 알림 접근 중단 중에는 결제가 자동 반영되지 않을 수 있습니다. <br />빠진 내역이 있다면 카드 CSV·Excel 또는 은행 PDF를 가져와 확인해 주세요.</p><div><button onClick={props.onRecoverTransactions}>거래내역 가져오기</button><button onClick={props.onDismissRecovery}>나중에</button></div></section>}
     {props.status ? <StatusCard status={props.status} onNewPayment={props.onNewPayment} /> : <><section className="summary"><div className="summary-heading"><p>총 잔액</p><button className="new-payment" aria-label="새 지출 직접 등록" onClick={props.onNewPayment}><Plus size={16} weight="bold" />새 지출</button></div><strong ref={total}>{won(props.totalLimit - props.totalSpent)}</strong><span>{won(props.totalLimit)} 중 {won(props.totalSpent)} 사용 · {props.totalUsage.toFixed(1)}%</span><i><b style={{ width: `${Math.min(100, props.totalUsage)}%` }} /></i></section>
     {props.period && <button type="button" className="period-line" onClick={props.period.onOpen}><span>이번 기간 {props.period.label}</span><b>계획 보기</b><CaretRight size={18} /></button>}

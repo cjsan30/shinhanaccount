@@ -9,6 +9,8 @@ import { previousPanel, type Panel } from './domain/navigation';
 import { calculateBudgetSummary, clampAlertThreshold, roundUsagePercent, getNativeAlertRange, getPeriodEndsAt, getPolicyPeriodKey, getPolicyPeriodRange, fromKoreaDateTimeInput, koreaDateTimeInput, type BudgetKey } from './domain/budget';
 import { createImportUndo, undoImport, type ImportUndo } from './domain/importUndo';
 import { saveOnLatest } from './features/payments/saveOnLatest';
+import { parseWholeWonAmount } from './domain/amountInput';
+import { ensureListenerConnected } from './native/listenerConnection';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
@@ -98,6 +100,8 @@ const won = (value: number) => `${value.toLocaleString('ko-KR')}원`;
 const manualDateTimeValue = (date = new Date()) => koreaDateTimeInput(date.toISOString());
 const categoryNames: Record<string, string> = { lodging: '주거비', food: '식비', education: '교육비', transport: '교통비', studyCafe: '스터디카페', generalCafe: '카페', readingRoom: '독서실' };
 const RECOVERY_DISMISSED_EVENT_KEY = LOCAL_STORAGE_KEYS.forceStopRecoveryDismissed.key;
+// Decision 2026-12-10 (error catalog E25): a decimal or sub-1-won amount is not saved.
+const WHOLE_WON_AMOUNT_MESSAGE = '금액은 1원 단위로 입력해 주세요.';
 
 function classificationText(result: PaymentClassification) {
   if (result.status === 'excluded') return '제외 대상으로 분류';
@@ -135,6 +139,8 @@ function App() {
   const [card, setCard] = useState('');
   const [showCard, setShowCard] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // E05: stays until [확인], since the card number must be entered again (decision 2026-12-10).
+  const [settingsResetNotice, setSettingsResetNotice] = useState(false);
   const [accessibilityPreferences, setAccessibilityPreferences] = useState<AccessibilityPreferences>(() => loadAccessibilityPreferences(window.localStorage));
   const [manualPayment, setManualPayment] = useState({ occurredAt: manualDateTimeValue(), merchant: '', amount: '' });
   const [manualClassification, setManualClassification] = useState<ManualClassificationChoice>('auto');
@@ -167,6 +173,7 @@ function App() {
   const [forceStopRecovery, setForceStopRecovery] = useState(false);
   const [forceStopRecoveryEventId, setForceStopRecoveryEventId] = useState('');
   const [paymentAlertsEnabled, setPaymentAlertsEnabled] = useState(false);
+  const [listenerDisconnected, setListenerDisconnected] = useState(false);
   const [budgetAlertsEnabled, setBudgetAlertsEnabled] = useState(false);
   // The policy changes only with the plan book or the period, not with every render or minute tick; a new
   // object each time re-sent budget state and widget data and re-registered the approval listener (error catalog E12).
@@ -197,6 +204,9 @@ function App() {
     ]);
     setPaymentAlertsEnabled(payment.granted);
     setBudgetAlertsEnabled(budget.granted);
+    // Allowed access is not enough: Android may stop handing notices over; ask it to connect again first (E20).
+    const connection = await ensureListenerConnected(SmsBridge, (ms) => new Promise((resolve) => window.setTimeout(resolve, ms))).catch(() => 'off' as const);
+    setListenerDisconnected(connection === 'disconnected');
   }, [nativePlatform]);
   useEffect(() => { ledgerRef.current = ledger; }, [ledger]);
   useEffect(() => { policyBookRef.current = policyBook; }, [policyBook]);
@@ -294,6 +304,8 @@ function App() {
         setCard(configuration.cardLast4);
       }
       if (/^\d{4}$/.test(configuration.topUpAccountLast4 ?? '')) setTopUpAccount(configuration.topUpAccountLast4 ?? '');
+      // Decision 2026-12-10 (error catalog E05): the app stays open and says why the card digits are empty.
+      if (configuration.settingsReset) setSettingsResetNotice(true);
     }).catch(() => undefined);
   }, [nativePlatform]);
   const approvalQueueId = (approval: NativeApproval) => approval.id ?? `${approval.cardLast4}|${approval.occurredAt}|${approval.amount}|${approval.merchant}`;
@@ -702,10 +714,12 @@ function App() {
   };
   const submitManualPayment = () => {
     const merchant = manualPayment.merchant.trim();
-    const amount = Number(manualPayment.amount.replaceAll(',', ''));
+    const amountText = manualPayment.amount.trim();
+    const amount = parseWholeWonAmount(amountText);
     const occurredAt = fromKoreaDateTimeInput(manualPayment.occurredAt);
-    if (!merchant || !Number.isFinite(amount) || amount <= 0 || Number.isNaN(occurredAt.getTime())) { show('결제일시, 상호명, 금액을 확인해 주세요.'); return; }
-    const payment: NativeApproval = { id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cardLast4: card, occurredAt: occurredAt.toISOString(), merchant, amount: Math.floor(amount), source: 'manual' };
+    if (!merchant || !amountText || Number.isNaN(occurredAt.getTime())) { show('결제일시, 상호명, 금액을 확인해 주세요.'); return; }
+    if (amount === null) { show(WHOLE_WON_AMOUNT_MESSAGE); return; }
+    const payment: NativeApproval = { id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, cardLast4: card, occurredAt: occurredAt.toISOString(), merchant, amount, source: 'manual' };
     const suspected = findSuspectedDuplicates(ledger, payment);
     if (suspected.length && !window.confirm(`같은 상호명·금액의 결제가 ${suspected.length}건 있습니다.\n그래도 등록할까요?`)) return;
     let result: ReturnType<typeof applyPayment>;
@@ -737,10 +751,12 @@ function App() {
   const saveEditedEntry = (bucket: BudgetKey, category: string) => {
     if (!editTarget) return;
     const merchant = (document.getElementById('edit-merchant') as HTMLInputElement | null)?.value ?? editTarget.merchant;
-    const amount = Number((document.getElementById('edit-amount') as HTMLInputElement | null)?.value ?? editTarget.amount);
+    const amountText = (document.getElementById('edit-amount') as HTMLInputElement | null)?.value ?? String(editTarget.amount);
+    const amount = parseWholeWonAmount(amountText);
+    if (amount === null && amountText.trim()) { show(WHOLE_WON_AMOUNT_MESSAGE); return; }
     const occurredAt = (document.getElementById('edit-occurred-at') as HTMLInputElement | null)?.value ?? koreaDateTimeInput(editTarget.occurredAt);
     const memo = (document.getElementById('edit-memo') as HTMLInputElement | null)?.value ?? editTarget.memo ?? '';
-    try { setLedger(updateLedgerEntry(ledger, editTarget.id, { merchant, amount, occurredAt, bucket, category, memo })); setPanel('recent'); show('결제 내역을 수정했습니다.'); }
+    try { setLedger(updateLedgerEntry(ledger, editTarget.id, { merchant, amount: amount ?? Number.NaN, occurredAt, bucket, category, memo })); setPanel('recent'); show('결제 내역을 수정했습니다.'); }
     catch { show('결제일시, 상호명, 금액을 확인해 주세요.'); }
   };
   // Decision 2026-12-03: a swipe delete removes the payment at once and offers undo for a few seconds.
@@ -767,7 +783,8 @@ function App() {
   const confirmDelete = () => { if (!deleteTarget) return; setLedger(removeLedgerEntry(ledger, deleteTarget.id)); setDetailTargetId(null); setPanel('recent'); show('결제 내역을 삭제했습니다.'); };
   const confirmCancellation = () => {
     if (!cancellationTarget) return;
-    const amount = Number(cancellationAmount);
+    const amount = parseWholeWonAmount(cancellationAmount);
+    if (amount === null) { show(WHOLE_WON_AMOUNT_MESSAGE); return; }
     const next = applyCancellation(ledger, cancellationTarget.id, amount, new Date().toISOString());
     if (next === ledger) { show('취소 금액은 남아 있는 결제 금액 이하여야 합니다.'); return; }
     setLedger(next);
@@ -883,6 +900,8 @@ function App() {
       status={dashboardStatus}
       period={activePolicy.confirmed && policyBook.mode !== 'not-applicant' && !dashboardStatus ? { label: `${shortDate(periodRange.start)} ~ ${shortDate(periodRange.end)}`, onOpen: () => { setPlanEditing(false); setPlanAdjusting(false); policyDraft.clear(); setPanel('plan'); } } : undefined}
       forceStopRecovery={forceStopRecovery && card.length === 4 && paymentAlertsEnabled}
+      listenerDisconnected={listenerDisconnected}
+      onReconnectListener={() => { void SmsBridge.openNotificationListenerSettings().then(() => show('신청해 계산기를 껐다가 다시 켜 주세요.')).catch(() => show('이 기능은 Android 앱에서 사용할 수 있습니다.')); }}
       onOpenHelp={() => setAppGuideOpen(true)}
       onImportTransactions={() => { setInitialImportRoute(false); setPanel('import'); }}
       onOpenSettings={openSettings}
@@ -899,7 +918,7 @@ function App() {
     {panel && <BottomSheet initialScrollTop={panel === 'recent' ? historyScroll.current : 0} onScrollPosition={panel === 'recent' ? (top) => { historyScroll.current = top; } : undefined} title={title} titleAction={panel === 'evidence' ? <button className="evidence-help-trigger" type="button" onClick={() => setPdfHelpRequest((value) => value + 1)}>도움말</button> : undefined} onClose={close} onBack={previousPanel(panel) ? () => setPanel(previousPanel(panel)) : undefined}><Suspense fallback={<LoadingPanel />}>{content}</Suspense></BottomSheet>}
     {appGuideOpen && <SpotlightGuide title="앱 사용 도움말" steps={APP_GUIDE_STEPS} onClose={() => setAppGuideOpen(false)} />}
     {informationNoticeOpen && <AppInformationNotice onConfirm={() => { void confirmInformation(); }} error={informationError} saving={informationSaving} />}
-    {deletedForUndo ? <Toast message="결제 내역을 삭제했습니다." action={{ label: '되돌리기', onClick: undoDelete }} /> : <Toast message={toast} />}
+    {deletedForUndo ? <Toast message="결제 내역을 삭제했습니다." action={{ label: '되돌리기', onClick: undoDelete }} /> : toast ? <Toast message={toast} /> : settingsResetNotice && <Toast message="결제 알림 설정을 읽지 못해 새로 만들었습니다. 카드 끝 4자리를 다시 입력해 주세요." action={{ label: '확인', onClick: () => setSettingsResetNotice(false) }} />}
   </main>;
 }
 export default App;

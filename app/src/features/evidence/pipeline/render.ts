@@ -91,7 +91,7 @@ export async function renderMaskedStatementPdf(file: File, rows: StatementRow[],
   } finally { await task.destroy(); }
   return result;
 }
-export async function pdfPages(file: File) { const { PDFDocument } = await import('pdf-lib'); return (await PDFDocument.load(await file.arrayBuffer())).getPageCount(); }
+export async function pdfPages(file: File) { const { PDFDocument } = await import('pdf-lib'); return (await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true })).getPageCount(); }
 
 // Korean text is rasterized intentionally: PDF standard fonts omit Korean glyphs on Android.
 export async function pageImage(summary: ReportSummary, quality: number): Promise<RasterImage> {

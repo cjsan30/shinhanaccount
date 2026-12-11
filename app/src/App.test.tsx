@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { smsBridge, notificationBridge, widgetBridge } = vi.hoisted(() => ({
@@ -274,6 +274,21 @@ describe('app entry flows', () => {
     expect(screen.getByLabelText('상호명')).toBeInTheDocument();
     expect(smsBridge.consumePendingApprovals).not.toHaveBeenCalled();
   });
+  it('refuses a decimal amount in direct registration with the agreed message (error catalog E25)', async () => {
+    window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: getPolicyPeriodKey(new Date()), confirmedAt: new Date().toISOString(), sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    await renderApp();
+    fireEvent.click(screen.getByRole('button', { name: '새 지출 직접 등록' }));
+    fireEvent.change(screen.getByLabelText('상호명'), { target: { value: '소수 금액 가게' } });
+    fireEvent.change(screen.getByLabelText('금액'), { target: { value: '0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: '지출 등록' }));
+    expect(await screen.findByText('금액은 1원 단위로 입력해 주세요.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '직접 지출 등록' })).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem('shinhanhae-ledger-v1')!).entries).toHaveLength(0);
+  });
   it('stores a manually entered expense without acknowledging the SMS queue', async () => {
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
     window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
@@ -339,6 +354,23 @@ describe('app entry flows', () => {
     expect(screen.getByRole('button', { name: '결제 알림 수신 설정' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '예산 경고 알림 설정' })).toBeInTheDocument();
     expect(screen.queryByText('개발 테스트')).not.toBeInTheDocument();
+  });
+  it('says the payment-notice settings were made again instead of closing (error catalog E05)', async () => {
+    window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: getPolicyPeriodKey(new Date()), confirmedAt: new Date().toISOString(), sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    smsBridge.getConfiguration.mockResolvedValue({ cardLast4: '', settingsReset: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    await renderApp();
+    const message = '결제 알림 설정을 읽지 못해 새로 만들었습니다. 카드 끝 4자리를 다시 입력해 주세요.';
+    const notice = (await screen.findByText(message)).closest('.toast') as HTMLElement;
+    // Stays until [확인], unlike the 3.2-second notices (decision 2026-12-10).
+    await act(async () => { vi.advanceTimersByTime(10000); });
+    expect(screen.getByText(message)).toBeInTheDocument();
+    fireEvent.click(within(notice).getByRole('button', { name: '확인' }));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
   });
   it('clears the native card setting while a configured card number is being replaced', async () => {
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));

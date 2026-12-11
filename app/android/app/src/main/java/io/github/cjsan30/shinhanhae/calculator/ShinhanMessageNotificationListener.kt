@@ -71,8 +71,15 @@ internal fun extractNotificationMessages(notification: Notification, fallbackPos
 }
 
 class ShinhanMessageNotificationListener : NotificationListenerService() {
+    companion object {
+        /** Whether Android is handing notices to this process now (error catalog E20). */
+        @Volatile internal var connected = false
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected = true
+        cancelListenerDisconnectedNotice(this)
         try {
             activeNotifications?.forEach(::processNotification)
         } catch (error: Exception) {
@@ -80,16 +87,24 @@ class ShinhanMessageNotificationListener : NotificationListenerService() {
         }
     }
 
+    override fun onListenerDisconnected() {
+        connected = false
+        super.onListenerDisconnected()
+        handleListenerDisconnected(applicationContext)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn != null) processNotification(sbn)
     }
 
     private fun processNotification(sbn: StatusBarNotification) {
-        val prefs = secureSmsPreferences(this)
-        val eventId = newSmsDiagnosticEventId()
         // Other apps' notifications leave no trace, not even their package name: the diagnostics
         // keep only payment-notification records and are sent with feedback (decision 2026-11-17).
+        // They are dropped before the encrypted settings are opened, so a key failure cannot touch them.
         if (!isApprovalNotificationSource(sbn.packageName, packageName, sbn.notification.channelId)) return
+        // A key failure skips this notification instead of closing the app (error catalog E05).
+        val prefs = secureSmsPreferencesOrNull(this) ?: return
+        val eventId = newSmsDiagnosticEventId()
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
             recordSmsDiagnostic(
                 prefs,

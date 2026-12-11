@@ -19,20 +19,26 @@ async function database() {
   if (!Capacitor.isNativePlatform()) return null;
   if (connection) return connection;
   const sqlite = new SQLiteConnection(CapacitorSQLite);
+  // [다시 시도] on the storage error screen reloads the WebView: this module starts empty while the native
+  // plugin still holds the connection, and creating it again failed with "Connection … already exists"
+  // (error catalog E11). The consistency check closes native connections this page does not know.
+  await sqlite.checkConnectionsConsistency().catch(() => undefined);
   const secret = await CapacitorSQLite.isSecretStored();
   if (!secret.result) await CapacitorSQLite.setEncryptionSecret({ passphrase: `${crypto.randomUUID()}-${crypto.randomUUID()}` });
   // Keep the plugin connection version at 1 so existing encrypted databases
   // open without requiring Capacitor SQLite upgrade statements. The app-level
   // schema version is tracked independently in app_settings.
-  connection = await sqlite.createConnection(DATABASE, true, 'secret', 1, false);
-  await connection.open();
-  await connection.execute(`
+  const created = await sqlite.createConnection(DATABASE, true, 'secret', 1, false);
+  await created.open();
+  await created.execute(`
     CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ledger_entries (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, position INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS policy_versions (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, position INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS merchant_rules (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, position INTEGER NOT NULL);
   `);
+  // Kept only once ready: a connection that failed to open is not handed to later reads and writes.
+  connection = created;
   return connection;
 }
 
