@@ -13,6 +13,7 @@ import { parseWholeWonAmount } from './domain/amountInput';
 import { ensureListenerConnected } from './native/listenerConnection';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
+import { buildReportSummary } from './domain/reportSummary';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
 import { useApprovalSync } from './features/payments/useApprovalSync';
 import { usePolicyDraft } from './features/policy/usePolicyDraft';
@@ -313,23 +314,15 @@ function App() {
 
   const budgetLimits = useMemo(() => ({ resident: getPolicyLimit(policy, 'resident'), studySpace: getPolicyLimit(policy, 'studySpace') }), [policy]);
   const categoryLimits = useMemo(() => Object.fromEntries(allPolicyItems.flatMap((item) => item.ledgerCategories.map((category) => [category, getCategoryLimit(policy, category)]))), [allPolicyItems, policy]);
-  const reportSummary = useMemo(() => ({
-    periodLabel: activePolicy.periodKey,
-    totalBudget: budgetLimits.resident + budgetLimits.studySpace,
+  const reportSummary = useMemo(() => buildReportSummary({
+    periodKey: activePolicy.periodKey,
+    planConfirmed: activePolicy.confirmed,
+    budgetLimits,
+    categoryLimits,
     totalUsed: sumSupportAmounts(selectClassifiedInPeriod(ledger, periodScope)),
-    buckets: (['resident', 'studySpace'] as BudgetKey[]).map((bucket) => ({
-      key: bucket,
-      label: bucket === 'resident' ? '정주비' : '학습공간비',
-      budget: budgetLimits[bucket],
-      used: spentByBucket[bucket],
-      items: itemUsage.filter(({ item }) => item.bucket === bucket).map(({ item, spent }) => ({
-        category: item.ledgerCategories[0],
-        label: item.label,
-        budget: categoryLimits[item.ledgerCategories[0]] ?? 0,
-        used: spent,
-      })),
-    })),
-  }), [activePolicy.periodKey, budgetLimits, categoryLimits, ledger, periodScope, itemUsage, spentByBucket]);
+    spentByBucket,
+    itemUsage,
+  }), [activePolicy.periodKey, activePolicy.confirmed, budgetLimits, categoryLimits, ledger, periodScope, itemUsage, spentByBucket]);
   const alertCategories = useMemo(() => getAlertTargets(policy).flatMap((key) => POLICY_ITEMS.find((item) => item.key === key)?.ledgerCategories ?? []), [policy]);
   const [first, second] = ledger.alertThresholds;
   const resident = calculateBudgetSummary(budgetLimits.resident, spentByBucket.resident);
