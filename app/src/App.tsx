@@ -14,6 +14,7 @@ import { ensureListenerConnected } from './native/listenerConnection';
 import { applyCancellation, applyPayment, excludeUndecided, findSuspectedDuplicates, getHistoryEntries, getRemainingPaymentAmount, setSupportAmount, markAsUndecided, removeLedgerEntry, removeLedgerEntryForUndo, restoreLedgerEntry, type RemovedLedgerEntry, updateLedgerEntry, importBankTransactions, importCardTransactions, reclassifyUndecided, saveAsUndecided, type ImportResult, type Ledger, type LedgerEntry } from './domain/ledger';
 import { isInPeriodScope, selectClassifiedInPeriod, selectItemUsage, selectSpentByBucket, selectSpentByCategory, selectUndecidedByPeriod, sumSupportAmounts } from './domain/periodSelectors';
 import { buildReportSummary } from './domain/reportSummary';
+import { dismissNotice, enqueueNotice, NOTICE_MS, type Notice } from './domain/noticeQueue';
 import { CancellationReview, PaymentCancel, PaymentDelete, PaymentDetail, PaymentEdit } from './features/payments/PaymentPanels';
 import { useApprovalSync } from './features/payments/useApprovalSync';
 import { usePolicyDraft } from './features/policy/usePolicyDraft';
@@ -139,7 +140,9 @@ function App() {
   const merchantRulesRef = useRef(merchantRules);
   const [card, setCard] = useState('');
   const [showCard, setShowCard] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const noticeId = useRef(0);
+  const toast = notices[0]?.text ?? null;
   // E05: stays until [확인], since the card number must be entered again (decision 2026-12-10).
   const [settingsResetNotice, setSettingsResetNotice] = useState(false);
   const [accessibilityPreferences, setAccessibilityPreferences] = useState<AccessibilityPreferences>(() => loadAccessibilityPreferences(window.localStorage));
@@ -195,7 +198,13 @@ function App() {
   const [initialImportRoute, setInitialImportRoute] = useState(false);
   const leaveImport = () => { setInitialImportRoute(false); setPanel(null); };
   const close = () => { if (panel === 'import') { leaveImport(); return; } setPanel(null); };
-  const show = (message: string) => { setToast(message); window.setTimeout(() => setToast(null), 3200); };
+  const show = (message: string) => { noticeId.current += 1; const id = noticeId.current; setNotices((queue) => enqueueNotice(queue, message, id)); };
+  const shownNoticeId = notices[0]?.id;
+  useEffect(() => {
+    if (shownNoticeId === undefined) return;
+    const timer = window.setTimeout(() => setNotices((queue) => dismissNotice(queue, shownNoticeId)), NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [shownNoticeId]);
   const policyDraft = usePolicyDraft(policy, show);
   const refreshNotificationStates = useCallback(async () => {
     if (!nativePlatform) return;
