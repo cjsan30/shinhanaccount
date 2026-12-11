@@ -22,10 +22,14 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.annotation.CapacitorPlugin
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Calendar
 import java.lang.ref.WeakReference
+import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.YearMonth
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 
 private const val CARD_KEY = "card_last_4"
 private const val QUEUE_KEY = "pending_approvals"
@@ -139,28 +143,32 @@ internal data class Approval(
         .also { notificationPostedAt?.let { postedAt -> it.put("notificationPostedAt", postedAt) } }
 }
 
-internal fun parseApproval(body: String, cardLast4: String, year: Int = Calendar.getInstance().get(Calendar.YEAR)): Approval? {
+internal fun parseApproval(body: String, cardLast4: String, year: Int? = null, postedAt: Long = System.currentTimeMillis()): Approval? {
     val normalized = body.replace(Regex("""\s+"""), " ").trim()
     approvalRegex.find(normalized)?.let { match ->
         if (match.groupValues[1] != cardLast4) return null
-        return Approval(match.groupValues[1], "$year-${match.groupValues[2]}-${match.groupValues[3]}T${match.groupValues[4]}:${match.groupValues[5]}:00+09:00", match.groupValues[6].replace(",", "").toInt(), match.groupValues[7].trim())
+        // An amount too large for Int or only commas used to throw and stop the listener (error catalog E04);
+        // such a notice now goes on as a review for the user to complete.
+        val occurredAt = validOccurredAt(listOf(match.groupValues[2], match.groupValues[3], match.groupValues[4], match.groupValues[5]), year, postedAt)
+        val amount = match.groupValues[6].replace(",", "").toIntOrNull()
+        if (occurredAt != null && amount != null) return Approval(match.groupValues[1], occurredAt, amount, match.groupValues[7].trim())
     }
 
-    val review = parseApprovalReview(normalized, cardLast4, year) ?: return null
+    val review = parseApprovalReview(normalized, cardLast4, year, postedAt) ?: return null
     return if (review.occurredAt != null && review.amount != null && review.merchant != null) Approval(cardLast4, review.occurredAt, review.amount, review.merchant) else null
 }
 
-internal fun parseCancellation(body: String, cardLast4: String, year: Int = Calendar.getInstance().get(Calendar.YEAR)): Approval? {
+internal fun parseCancellation(body: String, cardLast4: String, year: Int? = null, postedAt: Long = System.currentTimeMillis()): Approval? {
     val normalized = body.replace(Regex("""\s+"""), " ").trim()
     cancellationRegex.find(normalized)?.let { match ->
         if (match.groupValues[1] != cardLast4) return null
-        val occurredAt = validOccurredAt(listOf(match.groupValues[2], match.groupValues[3], match.groupValues[4], match.groupValues[5]), year) ?: return null
+        val occurredAt = validOccurredAt(listOf(match.groupValues[2], match.groupValues[3], match.groupValues[4], match.groupValues[5]), year, postedAt) ?: return null
         return Approval(cardLast4, occurredAt, match.groupValues[6].replace(",", "").toIntOrNull() ?: return null, match.groupValues[7].trim())
     }
     val matchedCard = cancellationCardRegex.findAll(normalized).map { it.groupValues[1] }.distinct().singleOrNull() ?: return null
     if (matchedCard != cardLast4) return null
     val occurredParts = cancellationOccurredAtRegex.findAll(normalized).map { listOf(it.groupValues[1], it.groupValues[2], it.groupValues[3], it.groupValues[4]) }.distinct().singleOrNull() ?: return null
-    val occurredAt = validOccurredAt(occurredParts, year) ?: return null
+    val occurredAt = validOccurredAt(occurredParts, year, postedAt) ?: return null
     val amount = singleField(cancellationAmountRegex, normalized) { it.groupValues[1].replace(",", "") }?.toIntOrNull() ?: return null
     val merchant = singleField(approvalMerchantRegex, normalized) { it.groupValues[1].trim() } ?: return null
     return Approval(matchedCard, occurredAt, amount, merchant)
@@ -183,27 +191,47 @@ internal data class ApprovalReview(
     }
 }
 
-private fun validOccurredAt(parts: List<String>, year: Int): String? {
+private val koreaZone = ZoneId.of("Asia/Seoul")
+
+/**
+ * The year of a notice that shows only month and day: the one of the posting year (Korea time), the year
+ * before or the year after that puts the date nearest the posting. A 12/31 payment posted or read on 1/1 is
+ * last year's; using the device year when the notice was processed put it a year ahead (error catalog E03).
+ */
+internal fun noticeYear(month: Int, day: Int, postedAt: Long): Int? {
+    val posted = Instant.ofEpochMilli(postedAt).atZone(koreaZone).toLocalDate()
+    return listOf(posted.year - 1, posted.year, posted.year + 1)
+        .filter { month in 1..12 && YearMonth.of(it, month).isValidDay(day) }
+        .minByOrNull { abs(ChronoUnit.DAYS.between(posted, LocalDate.of(it, month, day))) }
+}
+
+private fun validOccurredAt(parts: List<String>, explicitYear: Int?, postedAt: Long): String? {
     val month = parts[0].toIntOrNull() ?: return null
     val day = parts[1].toIntOrNull() ?: return null
     val hour = parts[2].toIntOrNull() ?: return null
     val minute = parts[3].toIntOrNull() ?: return null
-    if (month !in 1..12 || !YearMonth.of(year, month).isValidDay(day) || hour !in 0..23 || minute !in 0..59) return null
+    if (month !in 1..12 || hour !in 0..23 || minute !in 0..59) return null
+    val year = explicitYear ?: noticeYear(month, day, postedAt) ?: return null
+    if (!YearMonth.of(year, month).isValidDay(day)) return null
     return "$year-${parts[0]}-${parts[1]}T${parts[2]}:${parts[3]}:00+09:00"
 }
 
 private fun singleField(regex: Regex, normalized: String, transform: (MatchResult) -> String): String? =
     regex.findAll(normalized).map(transform).filter(String::isNotBlank).distinct().singleOrNull()
 
-internal fun parseApprovalReview(body: String, cardLast4: String, year: Int = Calendar.getInstance().get(Calendar.YEAR)): ApprovalReview? {
+internal fun parseApprovalReview(body: String, cardLast4: String, year: Int? = null, postedAt: Long = System.currentTimeMillis()): ApprovalReview? {
     val normalized = body.replace(Regex("""\s+"""), " ").trim()
-    if (normalized.isBlank() || bankNoticeRegex.containsMatchIn(normalized) || normalized.contains("취소") || normalized.contains("환불")) return null
+    // Screen for bank or cancellation words outside the merchant name: a shop called "OO이자카야" is still a payment.
+    val merchantText = approvalRegex.find(normalized)?.groupValues?.get(7)?.trim()
+        ?: singleField(approvalMerchantRegex, normalized) { it.groupValues[1].trim() }
+    val screened = merchantText?.let { normalized.replace(it, " ") } ?: normalized
+    if (normalized.isBlank() || bankNoticeRegex.containsMatchIn(screened) || screened.contains("취소") || screened.contains("환불")) return null
     val directMarker = normalized.contains("[신한체크승인]") || normalized.contains("[신한승인]")
     val matchedCard = (if (directMarker) approvalCardRegex else genericCardLast4Regex)
         .findAll(normalized).map { it.groupValues[1] }.distinct().singleOrNull() ?: return null
     if (matchedCard != cardLast4) return null
     val occurredParts = approvalOccurredAtRegex.findAll(normalized).map { listOf(it.groupValues[1], it.groupValues[2], it.groupValues[3], it.groupValues[4]) }.distinct().singleOrNull()
-    val occurredAt = occurredParts?.let { validOccurredAt(it, year) }
+    val occurredAt = occurredParts?.let { validOccurredAt(it, year, postedAt) }
     val amount = singleField(approvalAmountRegex, normalized) { it.groupValues[1].replace(",", "") }?.toIntOrNull()
     val merchant = singleField(approvalMerchantRegex, normalized) { it.groupValues[1].trim() }
     val structuredFieldCount = listOf(occurredAt, amount?.toString(), merchant).count { !it.isNullOrBlank() }
@@ -251,7 +279,7 @@ internal fun storedPayServices(prefs: android.content.SharedPreferences): JSONAr
  * Reads a bank "출금" notice for the registered account only. The title carries "출금"; some
  * apps put it at the start of the text instead. Deposits and other accounts return null.
  */
-internal fun parseAccountWithdrawal(title: String?, body: String, accountLast4: String, year: Int = Calendar.getInstance().get(Calendar.YEAR)): AccountWithdrawal? {
+internal fun parseAccountWithdrawal(title: String?, body: String, accountLast4: String, year: Int? = null, postedAt: Long = System.currentTimeMillis()): AccountWithdrawal? {
     var text = body.replace(Regex("""\s+"""), " ").trim()
     val titled = title?.trim() == "출금"
     if (!titled) {
@@ -263,7 +291,7 @@ internal fun parseAccountWithdrawal(title: String?, body: String, accountLast4: 
     val amount = match.groupValues[1].replace(",", "").toIntOrNull()?.takeIf { it > 0 } ?: return null
     val counterparty = match.groupValues[2].trim().takeIf(String::isNotBlank) ?: return null
     val parts = listOf(4, 5, 6, 7).map { match.groupValues[it].padStart(2, '0') }
-    val occurredAt = validOccurredAt(parts, year) ?: return null
+    val occurredAt = validOccurredAt(parts, year, postedAt) ?: return null
     return AccountWithdrawal(accountLast4, occurredAt, amount, counterparty)
 }
 
@@ -409,7 +437,9 @@ internal fun enqueueWithdrawal(
     if (committed) EnqueueResult.ADDED else EnqueueResult.WRITE_FAILED
 }
 
-private fun acknowledgeQueue(prefs: android.content.SharedPreferences, key: String, ids: JSArray) {
+// Under the queue lock: a notice queued while this reads and writes the queue would otherwise be dropped,
+// and processed_sms_ids would keep it from being queued again (error catalog E10).
+internal fun acknowledgeQueue(prefs: android.content.SharedPreferences, key: String, ids: JSArray) = synchronized(SMS_QUEUE_LOCK) {
     val acknowledged = (0 until ids.length()).mapNotNull { ids.optString(it, null) }.toSet()
     val queue = JSArray(prefs.getString(key, "[]"))
     val remaining = JSArray()
@@ -438,11 +468,11 @@ private fun ensurePaymentChannel(context: Context): String {
     return channelId
 }
 
-private fun canPostNotifications(context: Context) =
+internal fun canPostNotifications(context: Context) =
     android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-private fun openAppIntent(context: Context, requestCode: Int): PendingIntent? {
+internal fun openAppIntent(context: Context, requestCode: Int): PendingIntent? {
     val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
         addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     } ?: return null
@@ -543,7 +573,10 @@ class SmsBridgePlugin : Plugin() {
         }
     }
 
-    private val prefs by lazy { secureSmsPreferences(context) }
+    private val opened by lazy { recoveringSecureSmsPreferences(context) }
+    private val prefs get() = opened.first
+    /** Told to the screen once, when the settings file had to be made again (error catalog E05). */
+    @Volatile private var settingsResetReported = false
 
     override fun load() {
         super.load()
@@ -590,6 +623,27 @@ class SmsBridgePlugin : Plugin() {
         call.resolve(JSObject().put("granted", NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)))
     }
 
+    /** `connected`: Android is handing notices to the app now, not only showing access as allowed (error catalog E20). */
+    @com.getcapacitor.PluginMethod
+    fun getNotificationListenerStatus(call: PluginCall) {
+        call.resolve(JSObject().put("granted", notificationAccessGranted(context)).put("connected", ShinhanMessageNotificationListener.connected))
+    }
+
+    @com.getcapacitor.PluginMethod
+    fun reconnectNotificationListener(call: PluginCall) {
+        requestListenerRebind(context)
+        call.resolve()
+    }
+
+    @com.getcapacitor.PluginMethod
+    fun openNotificationListenerSettings(call: PluginCall) {
+        try {
+            call.resolve(JSObject().put("singleSwitch", openListenerSettings(context)))
+        } catch (error: Exception) {
+            call.reject("Notification access settings could not be opened", error)
+        }
+    }
+
     @com.getcapacitor.PluginMethod
     fun openNotificationAccessSettings(call: PluginCall) {
         try {
@@ -604,7 +658,12 @@ class SmsBridgePlugin : Plugin() {
 
     @com.getcapacitor.PluginMethod
     fun getConfiguration(call: PluginCall) {
-        call.resolve(JSObject().put("cardLast4", prefs.getString(CARD_KEY, "") ?: "").put("topUpAccountLast4", prefs.getString(TOPUP_ACCOUNT_KEY, "") ?: ""))
+        val settings = JSObject().put("cardLast4", prefs.getString(CARD_KEY, "") ?: "").put("topUpAccountLast4", prefs.getString(TOPUP_ACCOUNT_KEY, "") ?: "")
+        if (opened.second == SecurePrefsState.RECREATED && !settingsResetReported) {
+            settingsResetReported = true
+            settings.put("settingsReset", true)
+        }
+        call.resolve(settings)
     }    @com.getcapacitor.PluginMethod
     fun syncBudgetState(call: PluginCall) {
         val categoryLimits = call.getObject("categoryLimits") ?: JSObject()

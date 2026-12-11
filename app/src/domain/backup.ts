@@ -1,6 +1,7 @@
 import type { Ledger } from './ledger';
 import type { PolicyBook } from './policy';
 import type { MerchantRule } from './merchantRules';
+import { bytesToBase64 } from './base64';
 
 export type BackupPayload = {
   format: 'shinhanhae-backup';
@@ -21,7 +22,7 @@ type EncryptedBackup = {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const toBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const toBase64 = bytesToBase64;
 const fromBase64 = (value: string) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
 
 async function deriveKey(passphrase: string, salt: Uint8Array) {

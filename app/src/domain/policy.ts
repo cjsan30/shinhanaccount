@@ -260,7 +260,10 @@ function withFundingStart(version: PolicyVersion): SupportPolicy {
 
 export type EffectivePolicy = { policy: SupportPolicy; periodKey: string; confirmed: boolean; funding?: PolicyFunding };
 export function getEffectivePolicy(book: PolicyBook, date: Date): EffectivePolicy {
-  const periodKey = getPolicyPeriodKey(date);
+  return getEffectivePolicyForPeriod(book, getPolicyPeriodKey(date));
+}
+/** The policy in effect for a period. Depends only on the book and the period key, so callers can keep the result. */
+export function getEffectivePolicyForPeriod(book: PolicyBook, periodKey: string): EffectivePolicy {
   if (book.mode === 'not-applicant') return { policy: emptyPolicy, periodKey, confirmed: true };
   const exact = book.versions.find((version) => version.periodKey === periodKey);
   // Older test builds could persist an all-zero draft as a "confirmed" policy.

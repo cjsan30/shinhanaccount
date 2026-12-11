@@ -5,12 +5,15 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <queries>
         <package android:name="com.shinhancard.smartshinhan" />
+        <!-- [신한카드 앱 열기] opens SOL페이; without this Android 11+ cannot see it and opens the store (error catalog E19). -->
+        <package android:name="com.shcard.smartpay" />
     </queries>
     <application android:allowBackup="false" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_round" android:supportsRtl="true" android:theme="@style/AppTheme">
         <activity android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density" android:name=".MainActivity" android:label="@string/title_activity_main" android:theme="@style/AppTheme.NoActionBarLaunch" android:launchMode="singleTask" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>
         <receiver android:name=".SupportWidgetProvider" android:exported="false" android:label="@string/widget_name"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/support_widget_info" /></receiver>
+        <receiver android:name=".ListenerRebindReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter></receiver>
         <service
             android:name=".ShinhanMessageNotificationListener"
             android:exported="false"

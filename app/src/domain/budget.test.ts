@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compareOccurredAt,
+  fromKoreaDateTimeInput,
+  koreaTimeOfDay,
+  isSameOccurredAt,
+  koreaDateTimeInput,
   POLICY_MAX_LIMITS,
   calculateBudgetSummary,
   getCrossedAlertThresholds,
   getNativeAlertRange,
+  getPeriodEndsAt,
   getPolicyPeriodKey,
   getPolicyPeriodRange,
+  isDateBeforePolicyPeriod,
   isDateInPolicyPeriod,
   normalizePolicyPeriod,
   roundUsagePercent,
@@ -40,6 +47,38 @@ describe('policy period', () => {
 
   it('uses December of the previous year before January 10th', () => {
     expect(getPolicyPeriodKey(new Date('2026-01-05T03:00:00.000Z'))).toBe('2025-12');
+  });
+});
+
+describe('dates before a policy period', () => {
+  it('treats the 10th as the previous period and the 11th as this one, in Korea time', () => {
+    expect(isDateBeforePolicyPeriod(new Date('2026-10-10T23:59:00+09:00'), '2026-10')).toBe(true);
+    expect(isDateBeforePolicyPeriod(new Date('2026-10-11T00:00:00+09:00'), '2026-10')).toBe(false);
+    expect(isDateBeforePolicyPeriod(new Date('2026-11-10T12:00:00+09:00'), '2026-10')).toBe(false);
+    expect(isDateBeforePolicyPeriod(new Date('invalid'), '2026-10')).toBe(false);
+  });
+});
+
+describe('Korea time in date and time inputs', () => {
+  it('reads an input value as Korea time and turns it back into the same value', () => {
+    const stored = fromKoreaDateTimeInput('2026-12-10T02:30').toISOString();
+    expect(stored).toBe('2026-12-09T17:30:00.000Z');
+    expect(koreaDateTimeInput(stored)).toBe('2026-12-10T02:30');
+    expect(fromKoreaDateTimeInput('2026-12-10T02:30:45').toISOString()).toBe('2026-12-09T17:30:45.000Z');
+  });
+  it('gives the Korea time of day of a stored time', () => {
+    expect(koreaTimeOfDay('2026-12-09T17:30:15.000Z')).toBe('02:30:15');
+    expect(koreaTimeOfDay('not a date')).toBe('');
+  });
+});
+
+describe('when a period ends', () => {
+  it('is the moment the 10th ends in Korea, the 11th starting the next period', () => {
+    expect(getPeriodEndsAt('2026-11')).toBe(Date.parse('2026-12-11T00:00:00+09:00'));
+    expect(getPeriodEndsAt('2026-12')).toBe(Date.parse('2027-01-11T00:00:00+09:00'));
+    expect(getPolicyPeriodKey(new Date(getPeriodEndsAt('2026-11') - 1))).toBe('2026-11');
+    expect(getPolicyPeriodKey(new Date(getPeriodEndsAt('2026-11')))).toBe('2026-12');
+    expect(getPeriodEndsAt('bad')).toBe(0);
   });
 });
 
@@ -89,5 +128,20 @@ describe('alert thresholds', () => {
   it('does not produce alerts when spending did not increase or the limit is invalid', () => {
     expect(getCrossedAlertThresholds(10_000, 10_000, POLICY_MAX_LIMITS.resident)).toEqual([]);
     expect(getCrossedAlertThresholds(0, 10_000, 0)).toEqual([]);
+  });
+});
+
+describe('stored payment times', () => {
+  it('compares instants, not strings, across +09:00 and UTC', () => {
+    const notice = '2026-12-02T17:36:00+09:00';
+    const manual = new Date('2026-12-03T02:29:00+09:00').toISOString(); // 2026-12-02T17:29:00.000Z
+    expect(manual.localeCompare(notice)).toBeLessThan(0); // the old string order put it on 12-02
+    expect(compareOccurredAt(manual, notice)).toBeGreaterThan(0);
+    expect(isSameOccurredAt('2026-12-03T02:29:00+09:00', manual)).toBe(true);
+  });
+
+  it('shows a stored time as the Korean date and minute', () => {
+    expect(koreaDateTimeInput('2026-12-02T17:29:00.000Z')).toBe('2026-12-03T02:29');
+    expect(koreaDateTimeInput('2026-12-02T22:32:00+09:00')).toBe('2026-12-02T22:32');
   });
 });

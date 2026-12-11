@@ -62,12 +62,48 @@ export function koreaDate(date: Date) {
   const { year, month, day } = getKoreaDateParts(date);
   return `${year}-${pad(month)}-${pad(day)}`;
 }
+/**
+ * Stored payment times mix Korean offsets (`+09:00`) and UTC (`Z`, from manual entry and edits),
+ * so the same instant can be two different strings. Compare instants, never the strings.
+ */
+export function compareOccurredAt(left: string, right: string) {
+  const leftTime = Date.parse(left), rightTime = Date.parse(right);
+  return Number.isNaN(leftTime) || Number.isNaN(rightTime) ? left.localeCompare(right) : leftTime - rightTime;
+}
+export function isSameOccurredAt(left: string, right: string) {
+  return compareOccurredAt(left, right) === 0;
+}
+/** Korean date and minute (`YYYY-MM-DDTHH:mm`) of a stored time, as a datetime-local input shows it. */
+export function koreaDateTimeInput(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 16);
+  const shifted = new Date(date.getTime() + 9 * 3_600_000);
+  return shifted.toISOString().slice(0, 16);
+}
+/**
+ * The time a datetime-local input holds (`YYYY-MM-DDTHH:mm`), read as Korea time. The input shows Korea time
+ * (`koreaDateTimeInput`); reading it with the phone's own time zone would move the payment on every save.
+ */
+export function fromKoreaDateTimeInput(value: string) {
+  const local = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value);
+  return new Date(local ? `${value.length === 16 ? `${value}:00` : value}+09:00` : value || 'invalid');
+}
+/** Korean time of day (`HH:mm:ss`) of a stored time. */
+export function koreaTimeOfDay(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : new Date(date.getTime() + 9 * 3_600_000).toISOString().slice(11, 19);
+}
 /** The first day the period can open and its fixed last day, before any deposit. */
 export function getPeriodBounds(periodKey: string) {
   const [year, month] = periodKey.split('-').map(Number);
   if (!/^\d{4}-\d{2}$/.test(periodKey) || month < 1 || month > 12) return { open: '', end: '' };
   const endMonth = new Date(Date.UTC(year, month, 1));
   return { open: `${year}-${pad(month)}-${pad(PERIOD_OPEN_DAY)}`, end: `${endMonth.getUTCFullYear()}-${pad(endMonth.getUTCMonth() + 1)}-${pad(PERIOD_END_DAY)}` };
+}
+/** When a period's last day (the 10th) ends in Korea, as epoch milliseconds; 0 for an invalid key. */
+export function getPeriodEndsAt(periodKey: string) {
+  const { end } = getPeriodBounds(periodKey);
+  return end ? Date.parse(`${end}T00:00:00+09:00`) + 86_400_000 : 0;
 }
 /** Display range: starts on the deposit date once it is known. */
 export function getPolicyPeriodRange(periodKey: string, period?: PolicyPeriod) {
@@ -93,6 +129,12 @@ export function getNativeAlertRange(periodKey: string, period?: PolicyPeriod) {
 }
 
 /** A payment counts only inside the bounds and, for the deposit's period, from the deposit on. */
+/** Whether a date falls before the period's 11th: it belongs to a period that has ended. */
+export function isDateBeforePolicyPeriod(date: Date, periodKey: string): boolean {
+  if (!Number.isFinite(date.getTime())) return false;
+  const { open } = getPeriodBounds(periodKey);
+  return Boolean(open) && koreaDate(date) < open;
+}
 export function isDateInPolicyPeriod(date: Date, periodKey?: string, period?: PolicyPeriod): boolean {
   if (!Number.isFinite(date.getTime())) return false;
   const key = periodKey ?? getPolicyPeriodKey(date, period);

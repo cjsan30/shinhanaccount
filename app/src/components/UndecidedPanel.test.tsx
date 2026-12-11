@@ -15,6 +15,28 @@ describe('undecided panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Yes' })); expect(resolve).toHaveBeenCalledWith('bank', 'card', true);
     fireEvent.click(screen.getByRole('button', { name: 'No' })); expect(resolve).toHaveBeenCalledWith('bank', 'card', false);
   });
+  it('asks before classifying a payment that matches a registered one and classifies the rest', () => {
+    const onClassify = vi.fn(), onMerge = vi.fn();
+    const registered = { id: 'manual', cardLast4: '', merchant: '쿠팡', amount: 12000, occurredAt: '2026-12-02T17:29:00.000Z', status: 'classified' as const, bucket: 'resident' as const, category: 'food', source: 'manual' as const };
+    const incoming = { id: 'card', cardLast4: '1234', merchant: '쿠팡(주)', amount: 12000, occurredAt: '2026-12-03T02:29:45+09:00', status: 'undecided' as const, source: 'excel' as const };
+    const other = { ...incoming, id: 'other', merchant: '분식집', amount: 8000 };
+    const { rerender } = render(<UndecidedPanel entries={[incoming, other]} allEntries={[registered, incoming, other]} items={POLICY_ITEMS} onClassify={onClassify} onExclude={vi.fn()} onMergeDuplicate={onMerge} />);
+    fireEvent.click(screen.getByLabelText('분류 필요 결제 전체 선택'));
+    fireEvent.click(screen.getByRole('button', { name: '바로 분류' }));
+    expect(onClassify).toHaveBeenCalledTimes(1);
+    expect(onClassify).toHaveBeenCalledWith(['other'], expect.objectContaining({ key: 'housing' }), false);
+    const review = screen.getByRole('region', { name: '쿠팡(주) 등록된 결제와 중복 확인' });
+    expect(within(review).getByText(/2026-12-03 02:29/)).toBeInTheDocument();
+    fireEvent.click(within(review).getByRole('button', { name: '같은 결제 · 합치기' }));
+    expect(onMerge).toHaveBeenCalledWith('card', 'manual');
+    expect(screen.queryByRole('region', { name: '쿠팡(주) 등록된 결제와 중복 확인' })).not.toBeInTheDocument();
+    rerender(<UndecidedPanel entries={[incoming]} allEntries={[registered, incoming]} items={POLICY_ITEMS} onClassify={onClassify} onExclude={vi.fn()} onMergeDuplicate={onMerge} />);
+    fireEvent.click(screen.getByLabelText('쿠팡(주) 선택'));
+    fireEvent.click(screen.getByRole('button', { name: '바로 분류' }));
+    expect(onClassify).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '다른 결제 · 정주비 · 주거비로 분류' }));
+    expect(onClassify).toHaveBeenLastCalledWith(['card'], expect.objectContaining({ key: 'housing' }), false);
+  });
   it('marks only a suspected duplicate card with the duplicate style', () => {
     const existing = { id: 'card', source: 'excel' as const, cardLast4: '1234', merchant: '메가커피', amount: 2700, occurredAt: '2026-09-20T12:00:00+09:00', status: 'classified' as const, category: 'food' };
     const incoming = { ...existing, id: 'bank', merchant: '네이버페이', status: 'undecided' as const, duplicateCandidateIds: ['card'] };
@@ -204,6 +226,13 @@ describe('subsidy amount controls', () => {
     expect(amount).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('지원금 반영 금액은 결제 금액 이하로 입력해 주세요.');
     expect(screen.getByRole('button', { name: '지원금 일부 결제 지원금 반영 금액 수정' })).toHaveTextContent('50,000원');
+  });
+  it('names an amount change as the reason for a support amount review', () => {
+    const changed = { ...entry, supportAmount: 30000, supportAmountReviewRequired: true, supportAmountReviewReason: 'amountChanged' as const, previousSupportAmount: 30000 };
+    render(<UndecidedPanel entries={[changed]} items={POLICY_ITEMS} onClassify={vi.fn()} onExclude={vi.fn()} onSupportAmountChange={vi.fn()} />);
+    expect(screen.getByText(/결제 금액 변경 · 금액 재확인 필요/)).toBeInTheDocument();
+    expect(screen.queryByText(/부분 취소/)).not.toBeInTheDocument();
+    expect(screen.getByText('이전 지원금 반영 30,000원')).toBeInTheDocument();
   });
   it('keeps partial-cancellation review and an already saved portion visible while folded', () => {
     const partial = { ...entry, cancelledAmount: 35000, supportAmountReviewRequired: true, previousSupportAmount: 30000 };

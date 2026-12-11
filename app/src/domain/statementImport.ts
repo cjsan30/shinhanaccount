@@ -1,3 +1,4 @@
+import { koreaDate, koreaTimeOfDay } from './budget';
 import type { ImportedBankTransaction } from './shinhanBankImport';
 import type { StatementRow } from './statementRedaction';
 
@@ -6,8 +7,9 @@ export function toStatementRows(transactions: ImportedBankTransaction[]): Statem
     const date = new Date(transaction.occurredAt);
     return {
       id: transaction.transactionId,
-      date: transaction.occurredAt.slice(0, 10),
-      time: `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`,
+      // Korea date and time, whatever time zone the phone is set to.
+      date: Number.isNaN(date.getTime()) ? transaction.occurredAt.slice(0, 10) : koreaDate(date),
+      time: koreaTimeOfDay(transaction.occurredAt),
       summary: transaction.summary ?? (transaction.direction === 'withdrawal' ? '출금' : '입금'),
       withdrawal: transaction.direction === 'withdrawal' ? transaction.amount : 0,
       deposit: transaction.direction === 'deposit' ? transaction.amount : 0,

@@ -13,11 +13,27 @@ const input = (patch: Partial<ApprovalBatchInput> = {}): ApprovalBatchInput => (
 });
 
 describe('approval batch', () => {
-  it('applies approvals inside the period and leaves the rest out of the ledger', () => {
+  it('applies approvals inside the period, records those of an ended period there, and drops later ones', () => {
+    // Decision 2026-12-10 (error catalog E16): a late notice of an ended period is kept, not dropped.
     const result = applyApprovalBatch(input({ approvals: [approval('in', '2026-09-20T12:00:00+09:00'), approval('gap', '2026-10-12T12:00:00+09:00'), approval('old', '2026-08-20T12:00:00+09:00')] }));
     expect(result.appliedApprovals.map((item) => item.id)).toEqual(['in']);
-    expect(result.ledger.entries.map((entry) => entry.id)).toEqual(['in']);
+    expect(result.pastPeriodApprovals.map((item) => item.id)).toEqual(['old']);
+    expect(result.ledger.entries.map((entry) => entry.id)).toEqual(['in', 'old']);
     expect(result.ledger.entries[0]).toMatchObject({ status: 'classified', bucket: 'resident', category: 'food' });
+    expect(result.ledger.entries[1]).toMatchObject({ periodKey: '2026-08', status: 'classified', bucket: 'resident', category: 'food' });
+  });
+
+  it('records a payment of the 10th handled on the 12th in the ended period without budget alerts', () => {
+    const result = applyApprovalBatch(input({ scope: { periodKey: '2026-10' }, approvals: [approval('late', '2026-10-10T23:30:00+09:00', 30000)] }));
+    expect(result.pastPeriodApprovals.map((item) => item.id)).toEqual(['late']);
+    expect(result.ledger.entries[0]).toMatchObject({ id: 'late', periodKey: '2026-09' });
+    expect(result.crossedAlerts).toEqual([]);
+  });
+
+  it('opens the form for an incomplete notice of an ended period instead of skipping it', () => {
+    const result = applyApprovalBatch(input({ reviews: [{ id: 'old-review', cardLast4: '0000', occurredAt: '2026-08-20T12:00:00+09:00' }] }));
+    expect(result.reviews.map((review) => review.id)).toEqual(['old-review']);
+    expect(result.skippedReviewIds).toEqual([]);
   });
 
   it('reports each threshold crossed by the batch with its bucket and category', () => {

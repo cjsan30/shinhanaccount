@@ -1,9 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyLedger, importBankTransactions, importCardTransactions, reclassifyUndecided, saveLedger, loadLedger } from './ledger';
-import { resolveImportDuplicate } from './importReconciliation';
+import { findClassifyDuplicates, mergeClassifyDuplicate, resolveImportDuplicate } from './importReconciliation';
 const card = (id = '123', time = '12:00:00') => ({ occurredAt: `2026-09-20T${time}+09:00`, merchant: '메가커피', amount: 2700, approvalNumber: id, cardMasked: '1234', paymentStatus: '승인', cancellationStatus: '' });
 const bank = (id = 'b1', summary = '체크카드', time = '12:00:23') => ({ source: 'bankCsv' as const, occurredAt: `2026-09-20T${time}+09:00`, merchant: '네이버페이', amount: 2700, transactionId: id, direction: 'withdrawal' as const, summary });
 describe('cross-source import reconciliation', () => {
+  it('keeps two card rows of the same minute, shop and amount that carry different approval numbers', () => {
+    const result = importCardTransactions(createEmptyLedger(), [card('00000001'), card('00000002')], '1234');
+    expect(result).toMatchObject({ imported: 2, duplicates: 0 });
+    expect(importCardTransactions(result.ledger, [card('00000002'), card('00000001')], '1234')).toMatchObject({ imported: 0, duplicates: 2 });
+  });
+  it('lets one notification stand for only one of two twin card rows', () => {
+    const notice = { id: 'notification-twin', cardLast4: '1234', occurredAt: '2026-09-20T12:00:00+09:00', amount: 2700, merchant: '메가커피', status: 'undecided' as const, source: 'notification' as const };
+    const first = importCardTransactions({ ...createEmptyLedger(), entries: [notice] }, [card('00000001'), card('00000002')], '1234');
+    expect(first).toMatchObject({ imported: 1, duplicates: 1 });
+    expect(first.ledger.entries).toHaveLength(2);
+    expect(importCardTransactions(first.ledger, [card('00000001'), card('00000002')], '1234')).toMatchObject({ imported: 0, duplicates: 2 });
+    expect(importCardTransactions(first.ledger, [card('00000002'), card('00000001')], '1234')).toMatchObject({ imported: 0, duplicates: 2 });
+  });
+  it('keeps twin rows of one statement PDF, whose numbers the app makes up', () => {
+    const pdfRow = (index: number) => ({ ...card(`pdf-20260920-1200-2700-${index}`) });
+    const result = importCardTransactions(createEmptyLedger(), [pdfRow(0), pdfRow(1)], '1234');
+    expect(result).toMatchObject({ imported: 2, duplicates: 0 });
+    expect(importCardTransactions(result.ledger, [card('00000001'), card('00000002')], '1234')).toMatchObject({ imported: 0, duplicates: 2 });
+  });
+  it('treats a card row as a repeat of the same payment entered by hand and stored in UTC', () => {
+    const manual = { id: 'manual-1', cardLast4: '1234', occurredAt: new Date('2026-09-20T12:00:00+09:00').toISOString(), amount: 2700, merchant: '메가커피', status: 'classified' as const, bucket: 'resident' as const, category: 'food', source: 'manual' as const };
+    const result = importCardTransactions({ ...createEmptyLedger(), entries: [manual] }, [card()], '1234');
+    expect(result.duplicates).toBe(1);
+    expect(result.ledger.entries).toHaveLength(1);
+  });
   it('merges differing names and seconds into an existing undecided entry in both import orders', () => {
     const first = importCardTransactions(createEmptyLedger(), [card()], '1234');
     const merged = importBankTransactions(first.ledger, [bank()], '6789');
@@ -68,5 +93,28 @@ describe('cross-source import reconciliation', () => {
     expect(yes.entries[1].duplicateCandidateIds).toEqual([]);
     const values = new Map<string, string>(); const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) };
     saveLedger(storage, result.ledger); expect(loadLedger(storage)).toEqual(result.ledger);
+  });
+});
+
+describe('duplicate check when classifying', () => {
+  const registered = { id: 'manual', cardLast4: '', merchant: '쿠팡', amount: 12000, occurredAt: new Date('2026-12-03T02:29:00+09:00').toISOString(), status: 'classified' as const, bucket: 'resident' as const, category: 'food', source: 'manual' as const, evidence: [{ id: 'receipt-1', fileName: 'receipt.jpg', mimeType: 'image/jpeg', size: 1, attachedAt: '2026-12-03T03:00:00+09:00' }] };
+  const incoming = { id: 'card', cardLast4: '1234', merchant: '쿠팡(주)', amount: 12000, occurredAt: '2026-12-03T02:29:59+09:00', status: 'undecided' as const, source: 'excel' as const };
+  it('offers registered payments with the same amount within one minute, whatever the merchant', () => {
+    const entries = [registered, incoming, { ...registered, id: 'late', occurredAt: '2026-12-03T02:31:00+09:00' }, { ...registered, id: 'amount', amount: 12001 }, { ...registered, id: 'cancelled', status: 'cancelled' as const }, { ...incoming, id: 'undecided' }, { ...registered, id: 'excluded', status: 'excluded' as const, category: undefined, bucket: undefined }];
+    expect(findClassifyDuplicates(entries, 'card').map((entry) => entry.id)).toEqual(['manual', 'excluded']);
+    expect(findClassifyDuplicates(entries, 'missing')).toEqual([]);
+  });
+  it('merges into the registered payment and keeps its classification', () => {
+    const ledger = { ...createEmptyLedger(), entries: [registered, incoming] };
+    const merged = mergeClassifyDuplicate(ledger, 'card', 'manual');
+    expect(merged.entries).toHaveLength(1);
+    expect(merged.entries[0]).toMatchObject({ id: 'manual', status: 'classified', bucket: 'resident', category: 'food', evidence: [{ id: 'receipt-1' }] });
+    expect(merged.entries[0].importOrigins?.map((origin) => origin.id)).toEqual(['card']);
+    expect(importCardTransactions(merged, [{ occurredAt: '2026-12-03T02:29:59+09:00', merchant: '쿠팡(주)', amount: 12000, approvalNumber: 'x', cardMasked: '1234', paymentStatus: '승인', cancellationStatus: '' }], '1234').duplicates).toBe(1);
+  });
+  it('rejects a merge that is not a classify duplicate', () => {
+    const ledger = { ...createEmptyLedger(), entries: [registered, { ...incoming, amount: 5000 }] };
+    expect(mergeClassifyDuplicate(ledger, 'card', 'manual')).toBe(ledger);
+    expect(mergeClassifyDuplicate(ledger, 'manual', 'card')).toBe(ledger);
   });
 });

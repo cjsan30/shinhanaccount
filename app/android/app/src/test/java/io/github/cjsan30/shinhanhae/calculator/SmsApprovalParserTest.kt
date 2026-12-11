@@ -2,6 +2,7 @@ package io.github.cjsan30.shinhanhae.calculator
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -171,6 +172,27 @@ class SmsApprovalParserTest {
     }
 
     @Test
+    fun `accepts an approval whose merchant name holds a bank word`() {
+        val body = """[신한체크승인] 홍*동(4321) 12/09 19:30 (금액)23,000원 테스트이자카야"""
+        assertNotNull(parseApprovalReview(body, "4321", 2026))
+        val approval = requireNotNull(parseApproval(body, "4321", 2026))
+        assertEquals(23000, approval.amount)
+        assertEquals("테스트이자카야", approval.merchant)
+    }
+
+    @Test
+    fun `accepts a labelled approval whose merchant name holds a bank or refund word`() {
+        val body = """[신한체크승인] 홍*동(4321) - 승인일시: 12/09 19:30 - 승인금액: 8,000원 - 가맹점명: 입금환불없는식당"""
+        assertNotNull(parseApprovalReview(body, "4321", 2026))
+        assertEquals("입금환불없는식당", requireNotNull(parseApproval(body, "4321", 2026)).merchant)
+    }
+
+    @Test
+    fun `still rejects a bank word outside the merchant name`() {
+        assertNull(parseApprovalReview("""[신한체크승인] 홍*동(4321) - 승인일시: 12/09 19:30 - 출금금액: 8,000원 - 가맹점명: 씨유""", "4321", 2026))
+    }
+
+    @Test
     fun `parses observed Shinhan check cancellation`() {
         val cancellation = parseCancellation("""[Web발신] [신한체크취소] 홍*동(8765) 07/09 11:30 (금액)47,800원 SR""", "8765", 2026)
         requireNotNull(cancellation)
@@ -298,5 +320,31 @@ class SmsApprovalParserTest {
         assertTrue(first != paymentNotificationId("notification-b"))
         assertTrue(listOf("notification-a", "notification-b", "x").all { paymentNotificationId(it) in 100_000 until 900_000 })
         assertEquals("GS25 5,000원 승인", approvalNotificationTitle(Approval("1234", "2026-12-03T10:00:00+09:00", 5000, "GS25")))
+    }
+
+    private fun koreaMillis(text: String) = java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli()
+
+    @Test
+    fun `gives a notice the year nearest its posting, not the year it is processed (error catalog E03)`() {
+        val newYear = koreaMillis("2027-01-01T00:00:30+09:00")
+        assertEquals(2026, noticeYear(12, 31, newYear))
+        assertEquals(2027, noticeYear(1, 1, newYear))
+        assertEquals(2027, noticeYear(1, 1, koreaMillis("2026-12-31T23:59:50+09:00")))
+        // Korea time decides the posting date, whatever time zone the phone uses.
+        assertEquals(2026, noticeYear(12, 31, koreaMillis("2026-12-31T16:00:00+00:00")))
+        val approval = parseApproval("[신한체크승인] 홍*동(4321) 12/31 23:58 (금액) 8,000원 테스트 가맹점", "4321", postedAt = newYear)
+        assertEquals("2026-12-31T23:58:00+09:00", approval?.occurredAt)
+        assertEquals("2026-12-31T23:58:00+09:00", parseCancellation("[신한체크취소] 홍*동(4321) 12/31 23:58 (금액) 8,000원 테스트 가맹점", "4321", postedAt = newYear)?.occurredAt)
+        assertEquals("2026-12-31T23:58:00+09:00", parseAccountWithdrawal("출금", "10,000원 받는곳(1234) 12.31 23:58", "1234", postedAt = newYear)?.occurredAt)
+    }
+
+    @Test
+    fun `keeps listening when an approval amount is too large or only commas (error catalog E04)`() {
+        val tooLarge = "[신한체크승인] 홍*동(4321) 08/18 19:20 (금액) 99,999,999,999원 테스트 가맹점"
+        assertNull(parseApproval(tooLarge, "4321", 2026))
+        val review = parseApprovalReview(tooLarge, "4321", 2026)
+        requireNotNull(review)
+        assertNull(review.amount)
+        assertNull(parseApproval("[신한체크승인] 홍*동(4321) 08/18 19:20 (금액) ,원 테스트 가맹점", "4321", 2026))
     }
 }

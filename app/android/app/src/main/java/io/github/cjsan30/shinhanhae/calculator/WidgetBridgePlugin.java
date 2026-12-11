@@ -23,6 +23,8 @@ public class WidgetBridgePlugin extends Plugin {
         editor.putInt("studyLimit", call.getInt("studyLimit", 0));
         editor.putInt("studySpent", call.getInt("studySpent", 0));
         editor.putInt("undecidedCount", call.getInt("undecidedCount", 0));
+        long periodEndsAt = call.getData().optLong("periodEndsAt", 0L);
+        editor.putLong("periodEndsAt", periodEndsAt);
         JSArray detailRows = call.getArray("detailRows");
         for (int index = 0; index < 7; index++) {
             JSONObject row = detailRows == null ? null : detailRows.optJSONObject(index);
@@ -35,6 +37,7 @@ public class WidgetBridgePlugin extends Plugin {
             }
         }
         editor.apply();
+        SupportWidgetProvider.scheduleRefreshAt(getContext(), periodEndsAt);
         SupportWidgetProvider.updateAll(getContext());
         call.resolve();
     }

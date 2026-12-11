@@ -1,4 +1,4 @@
-import { getPeriodBounds, koreaDate } from './budget';
+import { compareOccurredAt, getPeriodBounds, koreaDate } from './budget';
 import type { Ledger, LedgerEntry } from './ledger';
 import type { PolicyFunding } from './policy';
 
@@ -30,7 +30,7 @@ export function getPaymentsOnDate(ledger: Ledger, date: string) {
   return ledger.entries
     .filter((entry) => countable(entry) && koreaDate(new Date(entry.occurredAt)) === date)
     .slice()
-    .sort((left, right) => left.occurredAt.localeCompare(right.occurredAt) || left.id.localeCompare(right.id));
+    .sort((left, right) => compareOccurredAt(left.occurredAt, right.occurredAt) || left.id.localeCompare(right.id));
 }
 
 /** `first` is the chosen payment, `'none'` means every payment that day was before the deposit. */
@@ -86,7 +86,7 @@ export function getReinclusionCandidates(ledger: Ledger, periodKey: string, fund
   return ledger.entries
     .filter((entry) => entry.beforeDeposit && inPeriodBounds(entry, periodKey) && Date.parse(entry.occurredAt) >= start)
     .slice()
-    .sort((left, right) => left.occurredAt.localeCompare(right.occurredAt));
+    .sort((left, right) => compareOccurredAt(left.occurredAt, right.occurredAt));
 }
 
 /** Restores the chosen payments to the state they had before they were excluded. */

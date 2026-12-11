@@ -563,6 +563,8 @@ describe('EvidenceExport', () => {
   };
   const maskedAccountRow = { source: 'bankCsv' as const, occurredAt: '2026-09-20T12:00:00+09:00', accountMasked: '[신한] 110-***-*51234', merchant: '개인 결제처', summary: '체크카드', amount: 12000, balance: 683000, transactionId: 'row-1', direction: 'withdrawal' as const };
 
+  // The statement's 12,000원 withdrawal is registered in the app, so it starts unchecked.
+  const registeredPayment = [{ id: 'pay', cardLast4: '1234', occurredAt: '2026-09-20T12:00:30+09:00', amount: 12000, merchant: '개인 결제처', status: 'classified' as const, bucket: 'resident' as const, category: 'food' }];
   it('does not read a statement attached here until its account last 4 digits are entered', async () => {
     const { container } = render(<StatefulEvidenceExport />);
     await attachStatement(container);
@@ -584,7 +586,7 @@ describe('EvidenceExport', () => {
 
   it('reads a statement at once when the bank-masked account matches', async () => {
     vi.mocked(parseShinhanBankPdfExport).mockResolvedValueOnce([maskedAccountRow]);
-    const { container } = render(<StatefulEvidenceExport />);
+    const { container } = render(<StatefulEvidenceExport entries={registeredPayment} />);
     await attachStatement(container);
     fireEvent.change(screen.getByLabelText('statement.pdf 계좌 끝 4자리'), { target: { value: '1234' } });
     fireEvent.click(screen.getByRole('button', { name: '표 읽기' }));
@@ -593,7 +595,7 @@ describe('EvidenceExport', () => {
   });
 
   it('turns a parsed bank statement into a selectable redaction table', async () => {
-    const { container } = render(<StatefulEvidenceExport />);
+    const { container } = render(<StatefulEvidenceExport entries={registeredPayment} />);
     await attachStatement(container);
     fireEvent.change(screen.getByLabelText('statement.pdf 계좌 끝 4자리'), { target: { value: '1234' } });
     fireEvent.click(screen.getByRole('button', { name: '표 읽기' }));
@@ -602,8 +604,40 @@ describe('EvidenceExport', () => {
     expect(await screen.findByText(/입출금 1행 · 모자이크 0행/)).toBeInTheDocument();
     fireEvent.click(screen.getByText(/입출금 1행/));
     expect(screen.getByText(/체크카드/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox'));
+    // A registered payment adds the receipt filter checkbox, so pick the statement row's own.
+    fireEvent.click(container.querySelector('.statement-redaction__row input') as HTMLInputElement);
     await waitFor(() => expect(screen.getByText(/입출금 1행 · 모자이크 1행/)).toBeInTheDocument());
+  });
+
+  it("pre-checks a withdrawal that is not registered in the app and keeps the user's choice", async () => {
+    const { container, rerender } = render(<StatefulEvidenceExport />);
+    await attachStatement(container);
+    fireEvent.change(screen.getByLabelText('statement.pdf 계좌 끝 4자리'), { target: { value: '1234' } });
+    fireEvent.click(screen.getByRole('button', { name: '표 읽기' }));
+    fireEvent.click(await screen.findByRole('button', { name: '그래도 첨부' }));
+    expect(await screen.findByText(/입출금 1행 · 모자이크 1행/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/입출금 1행/));
+    expect(screen.getByText('앱에 없는 출금')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(screen.getByText(/입출금 1행 · 모자이크 0행/)).toBeInTheDocument());
+    rerender(<StatefulEvidenceExport entries={[]} />);
+    expect(screen.getByText(/입출금 1행 · 모자이크 0행/)).toBeInTheDocument();
+  });
+
+  it('shows deposits and rows outside the period as locked, always-hidden rows', async () => {
+    const statementRows = [
+      { id: 'paid', date: '2026-09-20', time: '12:00:00', summary: '체크카드', withdrawal: 12000, deposit: 0, merchant: '개인 결제처' },
+      { id: 'in', date: '2026-09-21', time: '10:00:00', summary: '입금', withdrawal: 0, deposit: 700000, merchant: '지원금' },
+      { id: 'old', date: '2026-09-05', time: '11:00:00', summary: '체크카드', withdrawal: 9900, deposit: 0, merchant: '기간외상점' },
+    ];
+    const record = { id: 'statement-1', stored: { id: 'stored-1', fileName: 'statement.pdf', mimeType: 'application/pdf', size: 10, attachedAt: '2026-09-29T00:00:00+09:00' }, section: 'statement' as const, statementRows, excludedStatementRowIds: [], statementManualRowIds: [], order: 0 };
+    const { container } = render(<StatefulEvidenceExport initialEvidence={[record]} entries={registeredPayment} />);
+    fireEvent.click(await screen.findByText(/입출금 3행 · 모자이크 0행/));
+    const rows = [...container.querySelectorAll('.statement-redaction__row')];
+    const box = (index: number) => rows[index].querySelector('input') as HTMLInputElement;
+    expect(box(0)).not.toBeChecked(); expect(box(0)).toBeEnabled();
+    expect(box(1)).toBeChecked(); expect(box(1)).toBeDisabled(); expect(within(rows[1] as HTMLElement).getByText('입금 내역')).toBeInTheDocument();
+    expect(box(2)).toBeChecked(); expect(box(2)).toBeDisabled(); expect(within(rows[2] as HTMLElement).getByText('정책 기간 외')).toBeInTheDocument();
   });
 
   it('blocks export when a bank PDF could not be converted into a maskable table', async () => {

@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { bytesToBase64 } from '../domain/base64';
 
 type FileExportPlugin = {
   save(options: { fileName: string; base64Data: string; mimeType: string }): Promise<{ uri: string; fileName: string; relativePath: string }>;
@@ -8,11 +9,7 @@ type FileExportPlugin = {
 
 const FileExport = registerPlugin<FileExportPlugin>('FileExport');
 
-export function bytesToBase64(bytes: Uint8Array) {
-  let value = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) value += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  return btoa(value);
-}
+export { bytesToBase64 };
 
 export function timestampedFileName(baseName: string, date = new Date()) {
   const dot = baseName.lastIndexOf('.');

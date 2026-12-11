@@ -1,6 +1,6 @@
 import type { BudgetKey } from './budget';
 import { applyCancellation, applyPayment, getAutoCancellationMatch, type Ledger } from './ledger';
-import { isInPeriodBounds, selectInPeriodScope, type PeriodScope } from './periodSelectors';
+import { isBeforePeriodBounds, isInPeriodBounds, selectInPeriodScope, type PeriodScope } from './periodSelectors';
 import type { PaymentClassification } from './sms';
 import type { NativeApproval, NativeApprovalReview, NativeCancellation } from '../native/smsBridge';
 
@@ -22,6 +22,8 @@ export type ApprovalBatchResult = {
   ledger: Ledger;
   /** Approvals that were applied. Every consumed approval is still acknowledged. */
   appliedApprovals: NativeApproval[];
+  /** Approvals of a period that has ended, recorded in that period without budget alerts. */
+  pastPeriodApprovals: NativeApproval[];
   /** Incomplete approvals the user still has to confirm. */
   reviews: NativeApprovalReview[];
   /** Incomplete approvals outside the period, acknowledged without a form. */
@@ -34,12 +36,16 @@ export type ApprovalBatchResult = {
 /**
  * Applies one batch read from the native queues. Like imports, approvals between
  * the period's 11th and 10th are stored even before the deposit (they become
- * 사업 무관 until the deposit), and a delayed approval of another period is dropped.
- * Incomplete approvals open a form only when they would count.
+ * 사업 무관 until the deposit). A delayed approval of a period that has ended is
+ * recorded in that period without alerts (decision 2026-12-10, error catalog E16);
+ * one dated after this period cannot be a real payment yet and is dropped.
+ * Incomplete approvals open a form when they would count or belong to an ended period.
  */
 export function applyApprovalBatch(input: ApprovalBatchInput): ApprovalBatchResult {
   const appliedApprovals = input.approvals.filter((approval) => isInPeriodBounds(approval, input.scope));
-  const reviews = selectInPeriodScope(input.reviews, input.scope);
+  const pastPeriodApprovals = input.approvals.filter((approval) => isBeforePeriodBounds(approval, input.scope));
+  const pastReviewIds = new Set(input.reviews.filter((review) => review.occurredAt && isBeforePeriodBounds({ occurredAt: review.occurredAt }, input.scope)).map((review) => review.id));
+  const reviews = [...selectInPeriodScope(input.reviews, input.scope), ...input.reviews.filter((review) => pastReviewIds.has(review.id))];
   const skippedReviewIds = input.reviews.filter((review) => !reviews.includes(review)).map((review) => review.id);
   let ledger = input.ledger;
   const crossedAlerts: CrossedBudgetAlert[] = [];
@@ -47,6 +53,9 @@ export function applyApprovalBatch(input: ApprovalBatchInput): ApprovalBatchResu
     const applied = applyPayment(ledger, approval, input.limits, input.categoryLimits, input.classify, input.scope.period);
     ledger = applied.ledger;
     if (applied.alerts.length) crossedAlerts.push({ alerts: applied.alerts, bucket: applied.entry.bucket ?? 'resident', category: applied.entry.category });
+  }
+  for (const approval of pastPeriodApprovals) {
+    ledger = applyPayment(ledger, approval, input.limits, input.categoryLimits, input.classify, input.scope.period).ledger;
   }
   const autoCancelled: NativeCancellation[] = [];
   const reviewCancellations: NativeCancellation[] = [];
@@ -57,5 +66,5 @@ export function applyApprovalBatch(input: ApprovalBatchInput): ApprovalBatchResu
       autoCancelled.push(cancellation);
     } else reviewCancellations.push(cancellation);
   }
-  return { ledger, appliedApprovals, reviews, skippedReviewIds, autoCancelled, reviewCancellations, crossedAlerts };
+  return { ledger, appliedApprovals, pastPeriodApprovals, reviews, skippedReviewIds, autoCancelled, reviewCancellations, crossedAlerts };
 }

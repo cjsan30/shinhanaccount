@@ -1,4 +1,4 @@
-import { calculateBudgetSummary, getCrossedAlertThresholds, getPolicyPeriodKey, isDateInPolicyPeriod, type BudgetKey, type BudgetSummary, type PolicyPeriod } from './budget';
+import { calculateBudgetSummary, compareOccurredAt, getCrossedAlertThresholds, isSameOccurredAt, fromKoreaDateTimeInput, getPolicyPeriodKey, isDateInPolicyPeriod, type BudgetKey, type BudgetSummary, type PolicyPeriod } from './budget';
 import type { PaymentClassification } from './sms';
 import type { NativeApproval } from '../native/smsBridge';
 import { isImportable, type ImportedCardTransaction } from './shinhanImport';
@@ -10,7 +10,7 @@ import { LOCAL_STORAGE_KEYS } from './storageKeys';
 export type LedgerStatus = 'classified' | 'excluded' | 'undecided' | 'cancelled';
 // Keep original transaction amounts separate from subsidy amounts.
 export type LedgerSource = 'demo' | 'sms' | 'notification' | 'excel' | 'cardPdf' | 'bankCsv' | 'manual';
-export type LedgerEntry = NativeApproval & { id: string; status: LedgerStatus; bucket?: BudgetKey; category?: string; periodKey?: string; approvalNumber?: string; source?: LedgerSource; cancelledAt?: string; cancelledAmount?: number; supportAmount?: number; supportAmountReviewRequired?: boolean; previousSupportAmount?: number; previousClassification?: ManualClassification; memo?: string; /** Set while the payment is excluded as made before the subsidy deposit; restores the earlier state. */ beforeDeposit?: { status: LedgerStatus; bucket?: BudgetKey; category?: string }; /** The user counted this payment although it was made before the deposit; it is not left out again. */ includedBeforeDeposit?: boolean; evidence?: StoredEvidence[]; importOrigins?: TransactionOrigin[]; bankSummary?: string; duplicateCandidateIds?: string[] };
+export type LedgerEntry = NativeApproval & { id: string; status: LedgerStatus; bucket?: BudgetKey; category?: string; periodKey?: string; approvalNumber?: string; source?: LedgerSource; cancelledAt?: string; cancelledAmount?: number; supportAmount?: number; supportAmountReviewRequired?: boolean; /** Why the review is needed; absent means a partial cancellation. */ supportAmountReviewReason?: 'amountChanged'; previousSupportAmount?: number; previousClassification?: ManualClassification; memo?: string; /** Set while the payment is excluded as made before the subsidy deposit; restores the earlier state. */ beforeDeposit?: { status: LedgerStatus; bucket?: BudgetKey; category?: string }; /** The user counted this payment although it was made before the deposit; it is not left out again. */ includedBeforeDeposit?: boolean; evidence?: StoredEvidence[]; importOrigins?: TransactionOrigin[]; bankSummary?: string; duplicateCandidateIds?: string[] };
 export type Ledger = { entries: LedgerEntry[]; alertThresholds: [number, number] };
 export type ApplyPaymentResult = { ledger: Ledger; entry: LedgerEntry; alerts: number[] };
 export type ManualClassification = { bucket: BudgetKey; category: string };
@@ -53,7 +53,7 @@ function toEntry(payment: NativeApproval, classification: PaymentClassification)
 }
 
 function isSameTransaction(left: Pick<LedgerEntry, 'occurredAt' | 'merchant' | 'amount'>, right: Pick<LedgerEntry, 'occurredAt' | 'merchant' | 'amount'>) {
-  return left.occurredAt === right.occurredAt && left.amount === right.amount && normalizedMerchant(left.merchant) === normalizedMerchant(right.merchant);
+  return isSameOccurredAt(left.occurredAt, right.occurredAt) && left.amount === right.amount && normalizedMerchant(left.merchant) === normalizedMerchant(right.merchant);
 }
 
 function transactionToEntry(transaction: ImportedCardTransaction, cardLast4: string, classify?: (merchant: string, amount: number) => PaymentClassification): LedgerEntry {
@@ -120,12 +120,24 @@ export type EditableLedgerEntry = Pick<LedgerEntry, 'merchant' | 'amount' | 'occ
 export function updateLedgerEntry(ledger: Ledger, entryId: string, patch: EditableLedgerEntry): Ledger {
   const entry = ledger.entries.find((candidate) => candidate.id === entryId);
   if (!entry || entry.status === 'cancelled') return ledger;
-  const occurredAt = new Date(patch.occurredAt);
-  if (!patch.merchant.trim() || !Number.isFinite(patch.amount) || patch.amount <= 0 || Number.isNaN(occurredAt.getTime())) throw new Error('Invalid ledger entry');
+  const occurredAt = fromKoreaDateTimeInput(patch.occurredAt);
+  // Amounts are whole won; a decimal is refused rather than rounded down to 0 (error catalog E25).
+  if (!patch.merchant.trim() || !Number.isSafeInteger(patch.amount) || patch.amount <= 0 || Number.isNaN(occurredAt.getTime())) throw new Error('Invalid ledger entry');
+  // Keep where the payment came from as it was before the edit, so a later card or bank
+  // statement still finds it; otherwise the same payment is imported and counted twice.
+  const origins = transactionOrigins(entry);
+  // A support amount fixed when the payment was classified follows a new payment amount if the whole
+  // payment was counted; a partly counted payment keeps its amount and asks for a review (decision 2026-12-10).
+  const amount = patch.amount;
+  const support = amount === entry.amount || entry.supportAmount === undefined ? {}
+    : getSupportAmount(entry) >= getRemainingPaymentAmount(entry) ? { supportAmount: Math.max(0, amount - (entry.cancelledAmount ?? 0)) }
+    : { supportAmountReviewRequired: true, ...(entry.supportAmountReviewRequired ? {} : { supportAmountReviewReason: 'amountChanged' as const }), previousSupportAmount: entry.previousSupportAmount ?? getSupportAmount(entry) };
   return { ...ledger, entries: ledger.entries.map((candidate) => candidate.id === entryId ? {
     ...candidate,
+    ...(origins.length ? { importOrigins: origins } : {}),
+    ...support,
     merchant: patch.merchant.trim(),
-    amount: Math.floor(patch.amount),
+    amount,
     occurredAt: occurredAt.toISOString(),
     periodKey: getPolicyPeriodKey(occurredAt),
     bucket: patch.bucket,
@@ -181,12 +193,12 @@ export function cancelPayment(ledger: Ledger, entryId: string, cancelledAt: stri
 export function applyCancellation(ledger: Ledger, entryId: string, cancellationAmount: number, cancelledAt: string): Ledger {
   const entry = ledger.entries.find((candidate) => candidate.id === entryId);
   const remaining = entry ? getRemainingPaymentAmount(entry) : 0;
-  if (!entry || entry.status === 'cancelled' || !Number.isFinite(cancellationAmount) || cancellationAmount <= 0 || cancellationAmount > remaining) return ledger;
+  if (!entry || entry.status === 'cancelled' || !Number.isSafeInteger(cancellationAmount) || cancellationAmount <= 0 || cancellationAmount > remaining) return ledger;
   if (cancellationAmount === remaining) return cancelPayment(ledger, entryId, cancelledAt);
   return {
     ...ledger,
     entries: ledger.entries.map((candidate) => candidate.id === entryId
-      ? { ...candidate, cancelledAmount: (candidate.cancelledAmount ?? 0) + cancellationAmount, cancelledAt, supportAmountReviewRequired: true, previousSupportAmount: candidate.previousSupportAmount ?? getSupportAmount(candidate) }
+      ? { ...candidate, cancelledAmount: (candidate.cancelledAmount ?? 0) + cancellationAmount, cancelledAt, supportAmountReviewRequired: true, supportAmountReviewReason: undefined, previousSupportAmount: candidate.previousSupportAmount ?? getSupportAmount(candidate) }
       : candidate),
   };
 }
@@ -195,7 +207,7 @@ export function reclassifyUndecided(ledger: Ledger, entryId: string, classificat
   if (!entry || entry.status !== 'undecided' || entry.duplicateCandidateIds?.length) throw new Error('Only resolved undecided entries can be reclassified');
   const previousSpent = getCategorySpent(ledger, classification.bucket, classification.category, getEntryPeriodKey(entry, period), period);
   if (getSupportAmount(entry) <= 0) throw new Error('지원금 반영 금액을 확인해 주세요.');
-  const nextEntry: LedgerEntry = { ...entry, supportAmount: getSupportAmount(entry), supportAmountReviewRequired: false, previousSupportAmount: undefined, previousClassification: undefined, importOrigins: transactionOrigins(entry), status: 'classified', bucket: classification.bucket, category: classification.category, source: 'manual' };
+  const nextEntry: LedgerEntry = { ...entry, supportAmount: getSupportAmount(entry), supportAmountReviewRequired: false, supportAmountReviewReason: undefined, previousSupportAmount: undefined, previousClassification: undefined, importOrigins: transactionOrigins(entry), status: 'classified', bucket: classification.bucket, category: classification.category, source: 'manual' };
   const nextLedger = { ...ledger, entries: ledger.entries.map((candidate) => candidate.id === entryId ? nextEntry : candidate) };
   const currentSpent = getCategorySpent(nextLedger, classification.bucket, classification.category, getEntryPeriodKey(nextEntry, period), period);
   return { ledger: nextLedger, entry: nextEntry, alerts: getCrossedAlertThresholds(previousSpent, currentSpent, categoryLimits[classification.category] ?? limits[classification.bucket], ledger.alertThresholds) };
@@ -210,14 +222,14 @@ function normalizedMerchant(value: string) { return value.toLowerCase().replace(
 export function findCancellationCandidates(ledger: Ledger, notice: CancellationNotice): CancellationMatch[] {
   const merchant = normalizedMerchant(notice.merchant);
   return ledger.entries
-    .filter((entry) => (entry.status === 'classified' || entry.status === 'undecided') && notice.amount <= getRemainingPaymentAmount(entry) && entry.occurredAt <= notice.occurredAt)
+    .filter((entry) => (entry.status === 'classified' || entry.status === 'undecided') && notice.amount <= getRemainingPaymentAmount(entry) && compareOccurredAt(entry.occurredAt, notice.occurredAt) <= 0)
     .map((entry) => {
       const sameMerchant = normalizedMerchant(entry.merchant) === merchant;
       const sameCard = Boolean(notice.cardLast4) && Boolean(entry.cardLast4) && entry.cardLast4 === notice.cardLast4;
       return { entry, score: 3 + (sameMerchant ? 4 : 0) + (sameCard ? 2 : 0), isFullCancellation: notice.amount === getRemainingPaymentAmount(entry) };
     })
     .filter((candidate) => candidate.score >= 7)
-    .sort((a, b) => b.score - a.score || b.entry.occurredAt.localeCompare(a.entry.occurredAt));
+    .sort((a, b) => b.score - a.score || compareOccurredAt(b.entry.occurredAt, a.entry.occurredAt));
 }
 export function getAutoCancellationMatch(ledger: Ledger, notice: CancellationNotice) {
   const candidates = findCancellationCandidates(ledger, notice);
@@ -242,13 +254,13 @@ export function getHistoryEntries(ledger: Ledger, through?: Date) {
   return ledger.entries
     .filter((entry) => (entry.status === 'classified' || entry.status === 'cancelled' || entry.status === 'excluded') && (!through || new Date(entry.occurredAt).getTime() <= through.getTime()))
     .slice()
-    .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt) || right.id.localeCompare(left.id));
+    .sort((left, right) => compareOccurredAt(right.occurredAt, left.occurredAt) || right.id.localeCompare(left.id));
 }
 
 export function getRecentEntries(ledger: Ledger, periodKey: string, limit = Number.POSITIVE_INFINITY, through?: Date, period?: PolicyPeriod) {
   return ledger.entries
     .filter((entry) => (entry.status === 'classified' || entry.status === 'cancelled') && isEntryInPolicyPeriod(entry, periodKey, period) && (!through || new Date(entry.occurredAt).getTime() <= through.getTime()))
     .slice()
-    .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt) || right.id.localeCompare(left.id))
+    .sort((left, right) => compareOccurredAt(right.occurredAt, left.occurredAt) || right.id.localeCompare(left.id))
     .slice(0, limit);
 }

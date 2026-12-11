@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { smsBridge, notificationBridge, widgetBridge } = vi.hoisted(() => ({
@@ -274,7 +274,25 @@ describe('app entry flows', () => {
     expect(screen.getByLabelText('상호명')).toBeInTheDocument();
     expect(smsBridge.consumePendingApprovals).not.toHaveBeenCalled();
   });
+  it('refuses a decimal amount in direct registration with the agreed message (error catalog E25)', async () => {
+    window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: getPolicyPeriodKey(new Date()), confirmedAt: new Date().toISOString(), sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    await renderApp();
+    fireEvent.click(screen.getByRole('button', { name: '새 지출 직접 등록' }));
+    fireEvent.change(screen.getByLabelText('상호명'), { target: { value: '소수 금액 가게' } });
+    fireEvent.change(screen.getByLabelText('금액'), { target: { value: '0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: '지출 등록' }));
+    expect(await screen.findByText('금액은 1원 단위로 입력해 주세요.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '직접 지출 등록' })).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem('shinhanhae-ledger-v1')!).entries).toHaveLength(0);
+  });
   it('stores a manually entered expense without acknowledging the SMS queue', async () => {
+    // A plan without a deposit date counts from the old start day (15th): fix a mid-period day,
+    // or on the 11th-14th these payments would be before the deposit.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
     window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
       periodKey: getPolicyPeriodKey(new Date()), confirmedAt: new Date().toISOString(), sourceText: 'saved policy',
@@ -339,6 +357,23 @@ describe('app entry flows', () => {
     expect(screen.getByRole('button', { name: '결제 알림 수신 설정' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '예산 경고 알림 설정' })).toBeInTheDocument();
     expect(screen.queryByText('개발 테스트')).not.toBeInTheDocument();
+  });
+  it('says the payment-notice settings were made again instead of closing (error catalog E05)', async () => {
+    window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: getPolicyPeriodKey(new Date()), confirmedAt: new Date().toISOString(), sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    smsBridge.getConfiguration.mockResolvedValue({ cardLast4: '', settingsReset: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    await renderApp();
+    const message = '결제 알림 설정을 읽지 못해 새로 만들었습니다. 카드 끝 4자리를 다시 입력해 주세요.';
+    const notice = (await screen.findByText(message)).closest('.toast') as HTMLElement;
+    // Stays until [확인], unlike the 3.2-second notices (decision 2026-12-10).
+    await act(async () => { vi.advanceTimersByTime(10000); });
+    expect(screen.getByText(message)).toBeInTheDocument();
+    fireEvent.click(within(notice).getByRole('button', { name: '확인' }));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
   });
   it('clears the native card setting while a configured card number is being replaced', async () => {
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
@@ -432,6 +467,44 @@ describe('app entry flows', () => {
     expect(screen.getByText(/테스트 카페/)).toBeInTheDocument();
   });
 
+  it('records a late notice of an ended period there and says so (error catalog E16)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-12T12:00:00+09:00'));
+    window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: '2026-09', confirmedAt: '2026-09-14T00:00:00+09:00', sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    smsBridge.consumePendingApprovals.mockResolvedValue({ items: [{
+      id: 'late-notice', cardLast4: '4321', occurredAt: '2026-10-10T23:30:00+09:00', amount: 5000, merchant: '지난 기간 결제', source: 'notification',
+    }] });
+
+    await renderApp();
+    await act(async () => { approvalListener?.(); });
+
+    await waitFor(() => expect(smsBridge.acknowledgePendingApprovals).toHaveBeenCalledWith({ ids: ['late-notice'] }));
+    expect(await screen.findByText('지난 기간 결제 1건을 지난 기간 내역에 기록했습니다.')).toBeInTheDocument();
+  });
+
+  it('does not resend budget state, widget data or the approval listener when only the screen changes (error catalog E12)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
+    window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify(createEmptyLedger()));
+    window.localStorage.setItem('shinhanhae-policy-book-v1', JSON.stringify({ versions: [{
+      periodKey: '2026-09', confirmedAt: '2026-09-14T00:00:00+09:00', sourceText: 'saved policy',
+      plans: { housing: 50000, food: 200000, education: 0, transport: 250000, studyCafe: 0, cafe: 200000, readingRoom: 0 },
+    }] }));
+    await renderApp();
+    await waitFor(() => expect(smsBridge.addListener).toHaveBeenCalled());
+    const counts = () => [smsBridge.syncBudgetState.mock.calls.length, widgetBridge.sync.mock.calls.length, smsBridge.addListener.mock.calls.length];
+    const before = counts();
+    fireEvent.click(screen.getByRole('button', { name: /결제 내역 확인/ }));
+    fireEvent.click(screen.getByRole('button', { name: /닫기/ }));
+    fireEvent.click(screen.getByRole('button', { name: /결제 내역 확인/ }));
+    expect(counts()).toEqual(before);
+    // The widget is told when this period ends so it stops showing its balance on the 11th (error catalog E21).
+    expect(widgetBridge.sync).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true, periodEndsAt: Date.parse('2026-10-11T00:00:00+09:00') }));
+  });
+
   it('acknowledges but does not store an approval outside the confirmed policy period', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-12T12:00:00+09:00'));
@@ -480,6 +553,9 @@ describe('app entry flows', () => {
   });
 
   it('returns a classified payment to the undecided panel from its detail screen', async () => {
+    // A plan without a deposit date counts from the old start day (15th): fix a mid-period day,
+    // or on the 11th-14th these payments would be before the deposit.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
     const occurredAt = new Date().toISOString();
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify({
       ...createEmptyLedger(),
@@ -593,6 +669,9 @@ describe('app entry flows', () => {
   });
 
   it('automatically applies and acknowledges one unambiguous cancellation notice', async () => {
+    // A plan without a deposit date counts from the old start day (15th): fix a mid-period day,
+    // or on the 11th-14th these payments would be before the deposit.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
     const occurredAt = new Date().toISOString();
     const ledger = {
       ...createEmptyLedger(),
@@ -616,6 +695,9 @@ describe('app entry flows', () => {
   });
 
   it('holds a partial cancellation for the user and labels its exact cancellation amount', async () => {
+    // A plan without a deposit date counts from the old start day (15th): fix a mid-period day,
+    // or on the 11th-14th these payments would be before the deposit.
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T12:00:00+09:00'));
     const occurredAt = new Date().toISOString();
     window.localStorage.setItem('shinhanhae-ledger-v1', JSON.stringify({
       ...createEmptyLedger(),
